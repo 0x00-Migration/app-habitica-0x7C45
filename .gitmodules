@@ -1,0 +1,4 @@
+[submodule "upstream"]
+	path = upstream
+	url = https://github.com/HabitRPG/habitica.git
+	shallow = true
