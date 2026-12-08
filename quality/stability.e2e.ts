@@ -161,6 +161,7 @@ test.if(ENABLED)('MongoDB stopped mid-session: the page shows an error, the back
       note(`error notice visible ${Date.now() - t0} ms after the action`);
       // The page is still Habitica's, not a white screen.
       await expect(app.getByRole('heading', { name: 'Habits', level: 2 })).toBeVisible();
+      await new Promise(r => setTimeout(r, 1500)); // the notice fades in
       await shot(session, 'mongo-down-error');
       // A window opened now gets the backend's notice (src/backend/offline-page.ts), not an endless loading screen.
       second = await openSecondWindow(session);
