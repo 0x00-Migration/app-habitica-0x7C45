@@ -30,6 +30,7 @@
 | `0004-skip-email-without-worker` | 没有配置 `WORKER_REDIS_URL` 时，`sendTxn` 直接返回 `null`，不调用 `worker.sendJob` | 生产模式下 `sendJob` 会因队列不存在而 reject，调用方不 await，每次注册都在后端日志里留一条未处理的 rejection | 完成 |
 | `0005-confirm-dialogs` | 客户端 25 处 `window.confirm()` 改为 bootstrap-vue 的 `this.$bvModal.msgBoxConfirm()`（按钮用现有的 `ok` / `cancel` 文案），所在方法改为 `async` | Dopame OS 页面运行时里 `confirm()` 恒返回 `false`，清空已完成待办、用宝石购买、选职业、离开队伍等需要确认的操作会被静默取消 | 完成 |
 | `0006-blocker-change-stream-errors` | `models/blocker.js` 的 `watchBlockers()`：变更流出错时记日志，连接恢复后重新打开（并重跑初始查询），不再把错误抛给没人监听的 `'error'` 事件 | MongoDB 停止、主从切换或服务端自己在 SIGTERM 时断开连接，都会让变更流报错；原代码把它转发给无人监听的事件，变成未捕获异常（Node 下进程直接退出），每次关窗口都在后端日志里留下未处理异常 | 完成 |
+| `0007-no-google-fonts` | 客户端去掉 Google Fonts：`index.html` 里 Roboto / Roboto Condensed 的样式表链接，`home.vue`、`groupPlans.vue` 里 `@import` 的 Varela Round；字体声明不变，退回系统无衬线字体 | Dopame OS 页面运行时里这些外部字体加载一直不结束（Varela Round 样式表既不触发 load 也不触发 error），首页代码块的预加载等它的 load，首页永远停在加载画面；挂住的请求还会拖住之后对其他站点的请求 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |
