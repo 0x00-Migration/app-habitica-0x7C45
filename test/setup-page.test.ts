@@ -1,0 +1,54 @@
+import { describe, expect, test } from 'bun:test';
+import { createServer } from 'node:net';
+import { redact, renderSetup, serveSetup } from '../src/backend/setup-page';
+import type { ProbeResult } from '../src/backend/mongo';
+
+describe('setup page', () => {
+  test('names the problem in Chinese then English, escaped and without passwords', () => {
+    const html = renderSetup({ ok: false, reason: 'not-replica-set', detail: '<b> mongodb://admin:hunter2@h:1/x' });
+    expect(html.indexOf('不是副本集')).toBeGreaterThan(0);
+    expect(html.indexOf('is not a replica set')).toBeGreaterThan(html.indexOf('不是副本集'));
+    expect(html).not.toContain('hunter2');
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('rs.initiate(');
+    expect(html).toMatch(/<label for="mongo-uri">/);
+    expect(html).toMatch(/<input id="mongo-uri"/);
+    expect(html).toMatch(/<button id="retry" type="submit">重试 \/ Retry<\/button>/);
+    expect(html).not.toMatch(/<(script|link|img)[^>]+(src|href)=/); // no external resources
+    expect(html).not.toContain('{{');
+  });
+
+  test('redact hides credentials', () => {
+    expect(redact('mongodb://u:p@h:1/x and mongodb+srv://a@b/c')).toBe('mongodb://***@h:1/x and mongodb+srv://***@b/c');
+  });
+
+  test('serves the page on every GET and recovers after a successful retry', async () => {
+    const srv = createServer();
+    await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+    const port = (srv.address() as { port: number }).port;
+    await new Promise(r => srv.close(r));
+    process.env.PORT = String(port);
+
+    const seen: (string | undefined)[] = [];
+    let answer: ProbeResult = { ok: false, reason: 'unreachable', detail: 'nope' };
+    let recovered!: () => void;
+    const recoveredP = new Promise<void>(r => { recovered = r; });
+    serveSetup(answer, async uri => { seen.push(uri); return answer; }, () => recovered());
+    await Bun.sleep(100);
+    const base = `http://127.0.0.1:${port}`;
+
+    for (const path of ['/', '/api/v4/status', '/anything']) {
+      const r = await fetch(base + path);
+      expect(r.status).toBe(200);
+      expect(await r.text()).toContain('MongoDB 7.0');
+    }
+    const fail = await (await fetch(`${base}/__setup/retry`, { method: 'POST', body: '{}' })).json();
+    expect(fail).toMatchObject({ ok: false, reason: 'unreachable', detail: 'nope' });
+
+    answer = { ok: true, uri: 'mongodb://h/habitica' };
+    const ok = await (await fetch(`${base}/__setup/retry`, { method: 'POST', body: JSON.stringify({ uri: ' mongodb://h ' }) })).json();
+    expect(ok).toEqual({ ok: true });
+    await recoveredP;
+    expect(seen).toEqual([undefined, 'mongodb://h']);
+  });
+});

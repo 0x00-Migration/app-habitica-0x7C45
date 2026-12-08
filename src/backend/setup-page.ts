@@ -1,0 +1,98 @@
+// The page shown instead of Habitica while no usable MongoDB is found. Every GET returns it; POST /__setup/retry
+// probes again (optionally with a URI typed by the user) and answers { ok, reasonZh, reasonEn, detail }.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import template from '../setup/index.html' with { type: 'text' };
+import type { FailureReason, ProbeResult } from './mongo';
+
+const REASONS: Record<FailureReason, { zh: string; en: string }> = {
+  unreachable: { zh: '连不上 MongoDB：没有安装，或者没有启动。', en: 'MongoDB is not reachable: not installed, or not running.' },
+  'not-replica-set': {
+    zh: 'MongoDB 在运行，但不是副本集（需要以 --replSet 启动）。',
+    en: 'MongoDB is running but is not a replica set (it must be started with --replSet).',
+  },
+  'not-primary': {
+    zh: 'MongoDB 是副本集成员，但不是主节点，不能写入。',
+    en: 'MongoDB is a replica set member but not the primary, so it cannot accept writes.',
+  },
+  auth: { zh: 'MongoDB 拒绝登录：用户名、密码或权限不对。', en: 'MongoDB refused the login: wrong user name, password or permissions.' },
+};
+
+const MAX_BODY = 64 * 1024;
+
+export function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+}
+
+// Never echo a password back into the page or the log.
+export function redact(s: string): string {
+  return s.replace(/(mongodb(?:\+srv)?:\/\/)[^@/\s]*@/g, '$1***@');
+}
+
+export function renderSetup(result: ProbeResult): string {
+  const reason = result.ok ? null : REASONS[result.reason];
+  return template
+    .replaceAll('{{REASON_ZH}}', escapeHtml(reason?.zh ?? ''))
+    .replaceAll('{{REASON_EN}}', escapeHtml(reason?.en ?? ''))
+    .replaceAll('{{DETAIL}}', escapeHtml(result.ok ? '' : redact(result.detail)));
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > MAX_BODY) reject(new Error('body too large'));
+    });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, type: string, body: string) {
+  res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+  res.end(body);
+}
+
+// onRecovered runs once the "ok" answer has been sent (default: exit so the runtime starts the backend again, this
+// time with Habitica).
+export function serveSetup(
+  result: ProbeResult,
+  onRetry: (uri?: string) => Promise<ProbeResult>,
+  onRecovered: () => void = () => process.exit(0),
+): void {
+  let current = result;
+  let busy = false;
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url ?? '/', 'http://local').pathname;
+    if (req.method === 'POST' && path === '/__setup/retry') {
+      if (busy) return send(res, 409, 'application/json', JSON.stringify({ ok: false, detail: 'retry in progress' }));
+      busy = true;
+      try {
+        let uri: string | undefined;
+        const raw = await readBody(req);
+        if (raw.trim()) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed?.uri === 'string' && parsed.uri.trim()) uri = parsed.uri.trim();
+        }
+        current = await onRetry(uri);
+        const answer = current.ok
+          ? { ok: true }
+          : { ok: false, reason: current.reason, reasonZh: REASONS[current.reason].zh, reasonEn: REASONS[current.reason].en,
+            detail: redact(current.detail) };
+        if (current.ok) res.on('finish', () => setTimeout(onRecovered, 50));
+        send(res, 200, 'application/json', JSON.stringify(answer));
+      } catch (e) {
+        send(res, 400, 'application/json', JSON.stringify({ ok: false, detail: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') return send(res, 200, 'text/html; charset=utf-8', renderSetup(current));
+    send(res, 405, 'text/plain', 'method not allowed');
+  });
+  server.listen(Number(process.env.PORT) || 3000, () => {
+    console.log(`[habitica] MongoDB not ready (${result.ok ? 'ok' : result.reason}); serving the setup page`);
+  });
+}
