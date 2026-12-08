@@ -8,8 +8,33 @@
   "label": "Habitica",
   // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
+  // upstream's favicon is HabitRPG art (CC-BY-NC-SA 3.0 per upstream/LICENSE), not GPL code: not used as the icon.
   "icon": "applications-games",
-  "entry": "index.html",
+  // "/": pages come from the backend (Habitica's client index.html, or the setup page while MongoDB is missing).
+  "entry": "/",
+  "multiple": true,
+  "size": [1200, 800],
+  // public: Habitica's built client as the app's own files. The runtime loads ES modules (the client's /assets/*.js)
+  // only from the app's files, never from the backend; a path that is no file here goes to the backend.
+  "public": "upstream/website/client/dist",
+  // lifetime "app": one backend for all windows, kept across page reloads and navigations (the default, "window",
+  // restarts it on every reload: Habitica takes ~3 s to start). backend.files: what the built upstream server reads
+  // at run time, from its __dirname/require paths (docs/superpowers/notes/2026-12-04-spike.md, "Task 7");
+  // content_cache is generated in the data directory, the setup page is bundled into server.js.
+  "backend": {
+    "entry": "src/server.ts",
+    "lifetime": "app",
+    "files": [
+      "upstream/package.json",
+      "upstream/node_modules",
+      "upstream/website/transpiled-babel",
+      "upstream/website/common/index.js",
+      "upstream/website/common/transpiled-babel",
+      "upstream/website/common/locales",
+      "upstream/i18n_cache",
+      "upstream/website/client/dist/index.html"
+    ]
+  },
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }
