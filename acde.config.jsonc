@@ -40,7 +40,9 @@
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }
   // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
+  // openFiles: the "You are leaving Habitica" dialog hands links to the system's default browser (acde:open, patch
+  // 0010-external-links); window.open() opens nothing in the page runtime.
+  "capabilities": { "openFiles": true },
   // optional: capabilities the app can run without; they are not imported statically but taken with
   // await import('acde:<name>'), which rejects where the platform lacks them.
   "optional": [],

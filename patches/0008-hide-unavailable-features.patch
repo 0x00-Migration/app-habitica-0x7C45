@@ -1,0 +1,841 @@
+From 18d680e85cb0532ff80490a9a78649769eb06988 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 12:11:55 +0800
+Subject: [PATCH 8/9] Hide features that cannot work: social login, paid gems,
+ subscriptions, email settings
+
+There is no payment, third-party login, email or push service behind this
+app. The client still offered all of them. Entry points found with
+`acdev query` / `acdev inspect` in the running client, and what was done:
+
+Social sign-in (the backend has only a placeholder Google client id):
+- home.vue: "Continue with Google/Apple" and the "OR" divider (sign-up box)
+- registerLoginReset.vue (/login, /register): the same two buttons and the
+  divider
+- authForm.vue (unused by the router, same markup): same buttons
+- settings > General > "Login Methods" (loginMethods.vue): section removed
+  from generalSettings.vue
+
+Email-based password reset:
+- "Forgot Password?" link on /login (registerLoginReset.vue, authForm.vue)
+  and next to the password prompts in settings (currentPasswordInput.vue)
+- routes /forgot-password and /reset-password removed (they land on the
+  not-found page)
+
+Buying gems with money and gift purchases:
+- the gem counter in the top bar opened the Buy Gems modal: it is now a
+  plain display (menu.vue); the modal itself is no longer mounted
+  (appFooter.vue, also its "donate" handler)
+- "Purchase Gems" buttons in the item and quest buy dialogs
+  (buyModal.vue, buyQuestModal.vue)
+- gems promo and gift promo banners (gemsPromo.vue, giftPromo.vue,
+  snackbars/notifications.vue)
+- "Send a gift" dialog: the Subscription / Gems tabs, the subscription
+  options and the pay-with-money gem form are hidden; only sending gems
+  from the user's own balance remains (sendGiftModal.vue)
+
+Subscriptions and group plans:
+- user menu: "Subscription" link and the "Looking for More Items?" box
+  (userDropdown.vue)
+- settings tab "Subscription" (settings-overview.vue, including its g1g1
+  banner); the route /user/settings/subscription redirects to General
+- "Mystic Hourglasses need a subscription" text and "View Subscriptions"
+  button in the item buy dialog (buyModal.vue)
+- "Group Plans" links in the footer (appFooter.vue) and in the public
+  header (static/header.vue); "Upgrade to Group Plan" in the group menu
+  (groups/rightSidebar.vue)
+
+Email / push notification settings:
+- settings > Notifications: "Unsubscribe from all Push/Email" rows and the
+  whole "Email & Push" table removed; the "Website" options stay
+  (notificationSettings.vue)
+
+In-game spending of gems the user already has (buying items, sending gems,
+creating guilds) is unchanged. Hidden elements use v-if="false" so the
+change is easy to review and to revert.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/components/appFooter.vue   | 13 +--
+ .../client/src/components/auth/authForm.vue   | 12 ++-
+ .../components/auth/registerLoginReset.vue    | 17 +++-
+ .../src/components/groups/rightSidebar.vue    |  2 +-
+ .../components/header/banners/gemsPromo.vue   |  4 +-
+ .../components/header/banners/giftPromo.vue   |  4 +-
+ website/client/src/components/header/menu.vue | 13 +--
+ .../src/components/header/userDropdown.vue    | 44 +---------
+ .../src/components/payments/sendGiftModal.vue | 20 ++---
+ .../client/src/components/shops/buyModal.vue  |  7 +-
+ .../components/shops/quests/buyQuestModal.vue |  4 +-
+ .../components/snackbars/notifications.vue    |  2 +-
+ .../client/src/components/static/header.vue   | 16 ----
+ website/client/src/components/static/home.vue | 10 ++-
+ .../client/src/pages/settings-overview.vue    | 53 +-----------
+ .../components/currentPasswordInput.vue       |  2 +-
+ .../src/pages/settings/generalSettings.vue    | 14 ----
+ .../pages/settings/notificationSettings.vue   | 81 -------------------
+ website/client/src/router/static-routes.js    |  6 --
+ website/client/src/router/user-routes.js      |  3 +-
+ 20 files changed, 58 insertions(+), 269 deletions(-)
+
+diff --git a/website/client/src/components/appFooter.vue b/website/client/src/components/appFooter.vue
+index cf65a4d..ad462e4 100644
+--- a/website/client/src/components/appFooter.vue
++++ b/website/client/src/components/appFooter.vue
+@@ -1,7 +1,6 @@
+ <template>
+   <div>
+-    <buy-gems-modal v-if="user" />
+-    <privacy-modal />
++        <privacy-modal />
+     <footer>
+       <div class="columns d-flex w-100 justify-content-between">
+         <!-- Product -->
+@@ -24,11 +23,6 @@
+               >{{ $t('mobileAndroid') }}
+               </a>
+             </li>
+-            <li>
+-              <router-link :to="user ? '/group-plans' : '/static/group-plans'">
+-                {{ $t('groupPlans') }}
+-              </router-link>
+-            </li>
+             <li>
+               <router-link to="/static/features">
+                 {{ $t('companyAbout') }}
+@@ -808,7 +802,6 @@ import heart from '@/assets/svg/heart.svg?raw';
+ 
+ // components & modals
+ import { mapState } from '@/libs/store';
+-import buyGemsModal from './payments/buyGemsModal.vue';
+ import privacyModal from './settings/privacyModal.vue';
+ import reportBug from '@/mixins/reportBug.js';
+ import { worldStateMixin } from '@/mixins/worldState';
+@@ -825,7 +818,6 @@ if (import.meta.env.TIME_TRAVEL_ENABLED === 'true') {
+ 
+ export default {
+   components: {
+-    buyGemsModal,
+     privacyModal,
+   },
+   mixins: [
+@@ -996,9 +988,6 @@ export default {
+         window.alert(e.response?.data?.message || 'Error sending inbox messages'); // eslint-disable-line no-alert
+       }
+     },
+-    donate () {
+-      this.$root.$emit('bv::show::modal', 'buy-gems', { alreadyTracked: true });
+-    },
+     showBailey () {
+       this.$root.$emit('bv::show::modal', 'new-stuff');
+     },
+diff --git a/website/client/src/components/auth/authForm.vue b/website/client/src/components/auth/authForm.vue
+index e2bc0fe..1e2902b 100644
+--- a/website/client/src/components/auth/authForm.vue
++++ b/website/client/src/components/auth/authForm.vue
+@@ -1,6 +1,9 @@
+ <template>
+   <div class="form">
+-    <div class="form-group row text-center">
++    <div
++      v-if="false"
++      class="form-group row text-center"
++    >
+       <div class="col-12">
+         <div
+           class="btn btn-secondary social-button"
+@@ -16,7 +19,10 @@
+         </div>
+       </div>
+     </div>
+-    <div class="form-group row text-center">
++    <div
++      v-if="false"
++      class="form-group row text-center"
++    >
+       <div class="col-12">
+         <div
+           class="btn btn-secondary social-button"
+@@ -95,7 +101,7 @@
+         for="passwordInput"
+       >{{ $t('password') }}</label>
+       <a
+-        v-if="!registering"
++        v-if="false"
+         v-once
+         class="float-right forgot-password"
+         @click="forgotPassword = true"
+diff --git a/website/client/src/components/auth/registerLoginReset.vue b/website/client/src/components/auth/registerLoginReset.vue
+index 4ac9e2b..a99a4a6 100644
+--- a/website/client/src/components/auth/registerLoginReset.vue
++++ b/website/client/src/components/auth/registerLoginReset.vue
+@@ -20,7 +20,10 @@
+           ></a>
+         </div>
+       </div>
+-      <div class="form-group">
++      <div
++        v-if="false"
++        class="form-group"
++      >
+         <div>
+           <div
+             class="btn btn-secondary social-button"
+@@ -38,7 +41,10 @@
+           </div>
+         </div>
+       </div>
+-      <div class="form-group">
++      <div
++        v-if="false"
++        class="form-group"
++      >
+         <div>
+           <div
+             class="btn btn-secondary social-button"
+@@ -56,7 +62,10 @@
+           </div>
+         </div>
+       </div>
+-      <div class="strike mb-3">
++      <div
++        v-if="false"
++        class="strike mb-3"
++      >
+         <span>{{ $t('or') }}</span>
+       </div>
+       <div
+@@ -122,7 +131,7 @@
+           for="passwordInput"
+         >{{ $t('password') }}</label>
+         <a
+-          v-if="!registering"
++          v-if="false"
+           v-once
+           class="float-right forgot-password"
+           @click="forgotPassword = true"
+diff --git a/website/client/src/components/groups/rightSidebar.vue b/website/client/src/components/groups/rightSidebar.vue
+index 0418f24..0bed747 100644
+--- a/website/client/src/components/groups/rightSidebar.vue
++++ b/website/client/src/components/groups/rightSidebar.vue
+@@ -32,7 +32,7 @@
+               </span>
+             </template>
+             <b-dropdown-item
+-              v-if="isLeader && !group.purchased.active && group.privacy === 'private'"
++              v-if="false"
+               class="selectListItem custom-hover--upgrade"
+               @click="$emit('upgradeGroup')"
+             >
+diff --git a/website/client/src/components/header/banners/gemsPromo.vue b/website/client/src/components/header/banners/gemsPromo.vue
+index 52db587..7e76d2b 100644
+--- a/website/client/src/components/header/banners/gemsPromo.vue
++++ b/website/client/src/components/header/banners/gemsPromo.vue
+@@ -107,9 +107,7 @@ export default {
+         : '';
+     },
+     showGemsPromoBanner () {
+-      const currEvt = this.currentEvent;
+-      if (!currEvt || !currEvt.gemsPromo) return false;
+-      return true;
++      return false;
+     },
+     bannerClass () {
+       const bannerClass = 'gems-promo-banner';
+diff --git a/website/client/src/components/header/banners/giftPromo.vue b/website/client/src/components/header/banners/giftPromo.vue
+index e8d923b..40390f5 100644
+--- a/website/client/src/components/header/banners/giftPromo.vue
++++ b/website/client/src/components/header/banners/giftPromo.vue
+@@ -84,9 +84,7 @@ export default {
+       return this.currentEvent && this.currentEvent.event;
+     },
+     showGiftPromoBanner () {
+-      const currEvt = this.currentEvent;
+-      if (!currEvt) return false;
+-      return currEvt && currEvt.promo === 'g1g1';
++      return false;
+     },
+   },
+   data () {
+diff --git a/website/client/src/components/header/menu.vue b/website/client/src/components/header/menu.vue
+index e65d451..08cfb1e 100644
+--- a/website/client/src/components/header/menu.vue
++++ b/website/client/src/components/header/menu.vue
+@@ -400,17 +400,13 @@
+             ></div>
+             <span>{{ userHourglasses }}</span>
+           </div>
+-          <div
+-            class="item-with-icon gem"
+-            @click.prevent="showBuyGemsModal()"
+-          >
+-            <a
++          <div class="item-with-icon gem">
++            <span
+               v-b-tooltip.hover.bottom="$t('gems')"
+               class="top-menu-icon svg-icon gem mr-2"
+               :aria-label="$t('gems')"
+-              href="#buy-gems"
+               v-html="icons.gem"
+-            ></a>
++            ></span>
+             <span>{{ userGems }}</span>
+           </div>
+           <div class="item-with-icon gold">
+@@ -896,9 +892,6 @@ export default {
+     openPartyModal () {
+       this.$root.$emit('bv::show::modal', 'create-party-modal');
+     },
+-    showBuyGemsModal () {
+-      this.$root.$emit('bv::show::modal', 'buy-gems', { alreadyTracked: true });
+-    },
+     dropdownDesktop (hover) {
+       if (this.isDesktop() && hover.target.classList.contains('droppable')) {
+         if (hover.type === 'mouseenter') {
+diff --git a/website/client/src/components/header/userDropdown.vue b/website/client/src/components/header/userDropdown.vue
+index ea56599..a87df7c 100644
+--- a/website/client/src/components/header/userDropdown.vue
++++ b/website/client/src/components/header/userDropdown.vue
+@@ -51,54 +51,15 @@
+         @click="showProfile('achievements')"
+       >{{ $t('achievements') }}</a>
+       <router-link
+-        class="topbar-dropdown-item dropdown-item"
++        class="topbar-dropdown-item dropdown-item dropdown-separated"
+         :to="{name: 'general'}"
+       >
+         {{ $t('settings') }}
+       </router-link>
+-      <router-link
+-        class="topbar-dropdown-item dropdown-item dropdown-separated"
+-        :to="{name: 'subscription'}"
+-      >
+-        {{ $t('subscription') }}
+-      </router-link>
+       <a
+         class="topbar-dropdown-item nav-link dropdown-item dropdown-separated"
+         @click.prevent="logout()"
+       >{{ $t('logout') }}</a>
+-      <li
+-        v-if="!user.purchased.plan.customerId"
+-        class="topbar-dropdown-item dropdown-item dropdown-separated
+-          d-flex flex-column justify-content-center align-items-center dropdown-inactive subs-info"
+-      >
+-        <span
+-          v-once
+-          class="purple d-block font-weight-bold mb-3"
+-        >
+-          {{ $t('lookingForMoreItems') }}
+-        </span>
+-        <img
+-          class="swords mb-3"
+-          srcset="
+-        @/assets/images/swords.png,
+-        @/assets/images/swords@2x.png 2x,
+-        @/assets/images/swords@3x.png 3x"
+-          src="@/assets/images/swords.png"
+-        >
+-        <p
+-          v-once
+-          class="subs-benefits mb-3"
+-        >
+-          {{ $t('dropCapSubs') }}
+-        </p>
+-        <button
+-          v-once
+-          class="btn btn-primary mb-4"
+-          @click="toLearnMore()"
+-        >
+-          {{ $t('learnMore') }}
+-        </button>
+-      </li>
+     </div>
+   </menu-dropdown>
+ </template>
+@@ -183,9 +144,6 @@ export default {
+       }
+       this.$router.push(path);
+     },
+-    toLearnMore () {
+-      this.$router.push({ name: 'subscription' });
+-    },
+     logout () {
+       this.$store.dispatch('auth:logout');
+     },
+diff --git a/website/client/src/components/payments/sendGiftModal.vue b/website/client/src/components/payments/sendGiftModal.vue
+index 75431c7..948054b 100644
+--- a/website/client/src/components/payments/sendGiftModal.vue
++++ b/website/client/src/components/payments/sendGiftModal.vue
+@@ -51,7 +51,10 @@
+       </div>
+ 
+       <!-- menu area -->
+-      <div class="row bg-gray-700">
++      <div
++        v-if="false"
++        class="row bg-gray-700"
++      >
+         <div class="col-md-8 offset-md-2 text-center nav">
+           <div
+             class="nav-link"
+@@ -72,7 +75,7 @@
+ 
+       <!-- subscriber block -->
+       <subscription-options
+-        v-show="selectedPage === 'subscription'"
++        v-if="false"
+         class="bg-gray-700 py-3"
+         :user-receiving-gift="userReceivingGift"
+         :receiver-name="receiverName"
+@@ -80,7 +83,7 @@
+ 
+       <!-- gem block -->
+       <div
+-        v-show="selectedPage === 'buyGems'"
++        v-if="false"
+       >
+         <div class="gem-group">
+           <!-- buy gems with money -->
+@@ -233,6 +236,7 @@
+ 
+         <!-- change to buying gems page -->
+         <div
++          v-if="false"
+           :class="{active: selectedPage === 'buyGems'}"
+           class="gem-state-change"
+           @click="selectPage('buyGems')"
+@@ -515,7 +519,7 @@ export default {
+       },
+       name: '',
+       display: '',
+-      selectedPage: 'subscription',
++      selectedPage: 'ownGems',
+       gift: {
+         type: 'gems',
+         gems: {
+@@ -617,11 +621,9 @@ export default {
+         this.gift.gems.amount = 0;
+       }
+     },
+-    selectPage (page) {
+-      if (page === this.selectedPage) return;
+-      if (page === 'buyGems') this.selectedPage = 'buyGems';
+-      if (page === 'buyGems' && this.selectedPage === 'ownGems') return;
+-      this.selectedPage = page || 'subscription';
++    selectPage () {
++      // Only sending gems from the user's own balance is available.
++      this.selectedPage = 'ownGems';
+       this.setGemDefaults();
+     },
+     async sendGift () {
+diff --git a/website/client/src/components/shops/buyModal.vue b/website/client/src/components/shops/buyModal.vue
+index 4131e79..c617817 100644
+--- a/website/client/src/components/shops/buyModal.vue
++++ b/website/client/src/components/shops/buyModal.vue
+@@ -151,21 +151,20 @@
+           {{ $t('notEnoughGemsToBuy') }}
+         </div>
+         <div
+-          v-if="nonSubscriberHourglasses"
++          v-if="false"
+           class="hourglass-nonsub mt-3"
+         >
+           {{ $t('mysticHourglassNeededNoSub') }}
+         </div>
+         <button
+-          v-if="getPriceClass() === 'gems'
+-            && !enoughCurrency(getPriceClass(), item.value * selectedAmountToBuy)"
++          v-if="false"
+           class="btn btn-primary mb-3"
+           @click="purchaseGems()"
+         >
+           {{ $t('purchaseGems') }}
+         </button>
+         <button
+-          v-else-if="nonSubscriberHourglasses"
++          v-else-if="false"
+           class="btn btn-primary"
+           @click="viewSubscriptions(item)"
+         >
+diff --git a/website/client/src/components/shops/quests/buyQuestModal.vue b/website/client/src/components/shops/quests/buyQuestModal.vue
+index 887a46e..97ff40d 100644
+--- a/website/client/src/components/shops/quests/buyQuestModal.vue
++++ b/website/client/src/components/shops/quests/buyQuestModal.vue
+@@ -79,9 +79,7 @@
+           </div>
+         </div>
+         <button
+-          v-if="priceType === 'gems'
+-            && !enoughCurrency(priceType, item.value * selectedAmountToBuy)
+-            && !item.locked"
++          v-if="false"
+           class="btn btn-primary mb-3"
+           @click="purchaseGems()"
+         >
+diff --git a/website/client/src/components/snackbars/notifications.vue b/website/client/src/components/snackbars/notifications.vue
+index 42b5dde..d26ca4e 100644
+--- a/website/client/src/components/snackbars/notifications.vue
++++ b/website/client/src/components/snackbars/notifications.vue
+@@ -110,7 +110,7 @@ export default {
+       return find(this.currentEventList, event => Boolean(event.gemsPromo) || Boolean(event.promo));
+     },
+     isEventActive () {
+-      return Boolean(this.currentEvent?.event);
++      return false;
+     },
+     notificationBannerHeight () {
+       let scrollPosToCheck = 56;
+diff --git a/website/client/src/components/static/header.vue b/website/client/src/components/static/header.vue
+index e01a067..a51f234 100644
+--- a/website/client/src/components/static/header.vue
++++ b/website/client/src/components/static/header.vue
+@@ -32,16 +32,6 @@
+             class="nav-link"
+           >{{ $t('companyAbout') }}</a>
+         </router-link>
+-        <router-link
+-          class="nav-item"
+-          tag="li"
+-          to="/static/plans"
+-        >
+-          <a
+-            v-once
+-            class="nav-link"
+-          >{{ $t('groupPlans') }}</a>
+-        </router-link>
+         <li class="nav-item">
+           <a
+             class="nav-link"
+@@ -108,12 +98,6 @@
+             >
+               {{ $t('faq') }}
+             </router-link>
+-            <router-link
+-              class="dropdown-item"
+-              to="/static/plans"
+-            >
+-              {{ $t('groupPlans') }}
+-            </router-link>
+           </div>
+         </li>
+       </ul>
+diff --git a/website/client/src/components/static/home.vue b/website/client/src/components/static/home.vue
+index 86e0057..07f25d1 100644
+--- a/website/client/src/components/static/home.vue
++++ b/website/client/src/components/static/home.vue
+@@ -98,10 +98,16 @@
+                   {{ $t('continue') }}
+                 </button>
+               </form>
+-              <div class="strike">
++              <div
++                v-if="false"
++                class="strike"
++              >
+                 <span>{{ $t('or') }}</span>
+               </div>
+-              <div class="text-center">
++              <div
++                v-if="false"
++                class="text-center"
++              >
+                 <button
+                   class="social-button"
+                   @click="proceed('google')"
+diff --git a/website/client/src/pages/settings-overview.vue b/website/client/src/pages/settings-overview.vue
+index 66c9a8d..fda8913 100644
+--- a/website/client/src/pages/settings-overview.vue
++++ b/website/client/src/pages/settings-overview.vue
+@@ -17,34 +17,6 @@
+         </router-link>
+       </template>
+     </secondary-menu>
+-    <div
+-      v-if="$route.name === 'subscription' && promo === 'g1g1'"
+-      class="g1g1-banner d-flex justify-content-center"
+-      @click="showSelectUser"
+-    >
+-      <div
+-        v-once
+-        class="svg-icon svg-gifts left-gift"
+-        v-html="icons.gifts"
+-      >
+-      </div>
+-      <div class="d-flex flex-column align-items-center text-center">
+-        <strong
+-          class="mt-auto mb-1"
+-        > {{ $t('g1g1Event') }} </strong>
+-        <p
+-          class="mb-auto"
+-        >
+-          {{ $t('g1g1Details') }}
+-        </p>
+-      </div>
+-      <div
+-        v-once
+-        class="svg-icon svg-gifts right-gift"
+-        v-html="icons.gifts"
+-      >
+-      </div>
+-    </div>
+     <div
+       class="col-12 d-flex"
+       :class="{'justify-content-center': applyNarrowView || maxWidthView}"
+@@ -177,10 +149,7 @@
+ </style>
+ 
+ <script>
+-import find from 'lodash/find';
+-import { mapState } from '@/libs/store';
+ import SecondaryMenu from '@/components/secondaryMenu';
+-import gifts from '@/assets/svg/gifts-vertical.svg?raw';
+ import { userStateMixin } from '@/mixins/userState';
+ 
+ export default {
+@@ -190,12 +159,8 @@ export default {
+   mixins: [userStateMixin],
+   data () {
+     return {
+-      icons: Object.freeze({
+-        gifts,
+-      }),
+       tabs: [
+         'general',
+-        'subscription',
+         'siteData',
+         'promoCode',
+         'transactions',
+@@ -204,21 +169,11 @@ export default {
+     };
+   },
+   computed: {
+-    ...mapState({
+-      currentEventList: 'worldState.data.currentEventList',
+-    }),
+-    currentEvent () {
+-      return find(this.currentEventList, event => Boolean(event.promo));
+-    },
+-    promo () {
+-      if (!this.currentEvent || !this.currentEvent.promo) return 'none';
+-      return this.currentEvent.promo;
+-    },
+     maxWidthView () {
+-      return this.$route.name === 'subscription';
++      return false;
+     },
+     applyNarrowView () {
+-      return !this.maxWidthView && this.$route.name !== 'transactions';
++      return this.$route.name !== 'transactions';
+     },
+   },
+   methods: {
+@@ -233,10 +188,6 @@ export default {
+         ? this.hasPermission(this.user, 'userSupport')
+         : true;
+     },
+-
+-    showSelectUser () {
+-      this.$root.$emit('bv::show::modal', 'select-user-modal');
+-    },
+     pathTranslateKey (path) {
+       if (path === 'api') {
+         return 'API';
+diff --git a/website/client/src/pages/settings/components/currentPasswordInput.vue b/website/client/src/pages/settings/components/currentPasswordInput.vue
+index d451935..9a8270e 100644
+--- a/website/client/src/pages/settings/components/currentPasswordInput.vue
++++ b/website/client/src/pages/settings/components/currentPasswordInput.vue
+@@ -12,7 +12,7 @@
+       @update:value="$emit('passwordValue', currentPassword)"
+     >
+       <div
+-        v-if="showForgetPassword"
++        v-if="false"
+         slot="top-right"
+         class="forgot-password"
+       >
+diff --git a/website/client/src/pages/settings/generalSettings.vue b/website/client/src/pages/settings/generalSettings.vue
+index 7908d25..68e1dd1 100644
+--- a/website/client/src/pages/settings/generalSettings.vue
++++ b/website/client/src/pages/settings/generalSettings.vue
+@@ -25,18 +25,6 @@
+         </tr>
+       </table>
+ 
+-      <h2 v-once>
+-        {{ $t('loginMethods') }}
+-      </h2>
+-
+-      <table class="table">
+-        <LoginMethods />
+-        <tr>
+-          <td colspan="3">
+-          </td>
+-        </tr>
+-      </table>
+-
+       <h2 v-once>
+         {{ $t('site') }}
+       </h2>
+@@ -97,7 +85,6 @@ import DayStartAdjustmentSetting from './settingRows/dayStartAdjustmentSetting.v
+ import AudioThemeSetting from '@/pages/settings/settingRows/audioThemeSetting.vue';
+ import ClassSetting from '@/pages/settings/settingRows/classSetting.vue';
+ import FixValuesSetting from '@/pages/settings/settingRows/fixValuesSetting.vue';
+-import LoginMethods from '@/pages/settings/settingRows/loginMethods.vue';
+ import { GenericUserPreferencesMixin } from '@/pages/settings/components/genericUserPreferencesMixin';
+ import { mapState } from '@/libs/store';
+ import SleepMode from '@/pages/settings/settingRows/sleepMode.vue';
+@@ -105,7 +92,6 @@ import SleepMode from '@/pages/settings/settingRows/sleepMode.vue';
+ export default {
+   components: {
+     SleepMode,
+-    LoginMethods,
+     FixValuesSetting,
+     ClassSetting,
+     AudioThemeSetting,
+diff --git a/website/client/src/pages/settings/notificationSettings.vue b/website/client/src/pages/settings/notificationSettings.vue
+index 47fd647..4ce58e4 100644
+--- a/website/client/src/pages/settings/notificationSettings.vue
++++ b/website/client/src/pages/settings/notificationSettings.vue
+@@ -8,41 +8,6 @@
+         {{ $t('notifications') }}
+       </h1>
+     </div>
+-    <div class="col-12">
+-      <h2 v-once>
+-        {{ $t('allNotifications') }}
+-      </h2>
+-
+-      <table class="table">
+-        <tr>
+-          <td class="bold">
+-            {{ $t('unsubscribeAllPush') }}
+-          </td>
+-          <td>
+-            <toggle-switch
+-              :checked="user.preferences.pushNotifications.unsubscribeFromAll"
+-              @change="set('pushNotifications', 'unsubscribeFromAll', $event)"
+-            />
+-          </td>
+-        </tr>
+-        <tr>
+-          <td>
+-            <span class="bold">{{ $t('unsubscribeAllEmails') }}</span> <br>
+-            <small>{{ $t('unsubscribeAllEmailsText') }}</small>
+-          </td>
+-          <td>
+-            <toggle-switch
+-              :checked="user.preferences.emailNotifications.unsubscribeFromAll"
+-              @change="set('emailNotifications', 'unsubscribeFromAll', $event)"
+-            />
+-          </td>
+-        </tr>
+-        <tr>
+-          <td></td>
+-          <td></td>
+-        </tr>
+-      </table>
+-    </div>
+     <div class="col-12">
+       <h2>Website</h2>
+       <table class="table">
+@@ -135,52 +100,6 @@
+         </tr>
+       </table>
+     </div>
+-    <div class="col-12">
+-      <h2>Email & Push</h2>
+-
+-      <table class="table">
+-        <tr>
+-          <td></td>
+-          <th class="email_push_col email_col_padding">
+-            <span v-once>{{ $t('email') }}</span>
+-          </th>
+-          <th class="email_push_col">
+-            <span v-once>{{ $t('push') }}</span>
+-          </th>
+-        </tr>
+-        <tr
+-          v-for="notification in notificationsIds"
+-          :key="notification"
+-        >
+-          <td
+-            v-once
+-            class="bold"
+-          >
+-            {{ $t(notification) }}
+-          </td>
+-          <td class="email_push_col">
+-            <toggle-switch
+-              :checked="user.preferences.emailNotifications[notification]"
+-              class="toggle-switch-width"
+-              @change="set('emailNotifications', notification, $event)"
+-            />
+-          </td>
+-          <td class="email_push_col">
+-            <toggle-switch
+-              v-if="!onlyEmailsIds.includes(notification)"
+-              :checked="user.preferences.pushNotifications[notification]"
+-              class="toggle-switch-width"
+-              @change="set('pushNotifications', notification, $event)"
+-            />
+-          </td>
+-        </tr>
+-        <tr>
+-          <td></td>
+-          <td></td>
+-          <td></td>
+-        </tr>
+-      </table>
+-    </div>
+   </div>
+ </template>
+ 
+diff --git a/website/client/src/router/static-routes.js b/website/client/src/router/static-routes.js
+index de0feab..0c20443 100644
+--- a/website/client/src/router/static-routes.js
++++ b/website/client/src/router/static-routes.js
+@@ -57,9 +57,6 @@ export const STATIC_ROUTES = {
+     {
+       name: 'features', path: 'features', component: FeaturesPage, meta: { requiresLogin: false },
+     },
+-    {
+-      name: 'forgotPassword', path: '/forgot-password', component: RegisterLoginReset, meta: { requiresLogin: false },
+-    },
+     {
+       name: 'front', path: 'front', component: HomePage, meta: { requiresLogin: false },
+     },
+@@ -93,9 +90,6 @@ export const STATIC_ROUTES = {
+     {
+       name: 'register', path: '/register', component: RegisterLoginReset, meta: { requiresLogin: false },
+     },
+-    {
+-      name: 'resetPassword', path: '/reset-password', component: RegisterLoginReset, meta: { requiresLogin: false },
+-    },
+     {
+       name: 'terms', path: 'terms', component: TermsPage, meta: { requiresLogin: false },
+     },
+diff --git a/website/client/src/router/user-routes.js b/website/client/src/router/user-routes.js
+index aefb197..1b42e66 100644
+--- a/website/client/src/router/user-routes.js
++++ b/website/client/src/router/user-routes.js
+@@ -10,7 +10,6 @@ const SiteData = () => import('@/pages/settings/siteData.vue');
+ 
+ // not converted yet
+ const PromoCode = () => import('@/pages/settings/promoCode.vue');
+-const Subscription = () => import('@/components/settings/subscription');
+ 
+ export const USER_ROUTES = {
+   path: '/user',
+@@ -40,7 +39,7 @@ export const USER_ROUTES = {
+         {
+           name: 'subscription',
+           path: 'subscription',
+-          component: Subscription,
++          redirect: { name: 'general' },
+         },
+         {
+           name: 'transactions',
+-- 
+2.53.0
+

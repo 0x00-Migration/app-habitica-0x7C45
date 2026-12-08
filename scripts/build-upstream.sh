@@ -149,9 +149,21 @@ log "i18n_cache: $n_core languages"
 log "building the client"
 rm -rf "$client/node_modules" "$client/bun.lock" "$client/bun.lockb"
 (cd "$client" && retry bun install --frozen-lockfile --ignore-scripts) || die "bun install in upstream/website/client failed"
-(cd "$client" && BASE_URL=http://acde.local NODE_ENV=production bun --bun node_modules/.bin/vite build) ||
-  die "vite build failed"
+# vite replaces unset settings (nothing in config.json here) by the string 'undefined', which breaks the client:
+# TRUSTED_DOMAINS is parsed with new URL() at load (a logged-in session never rendered: "Invalid URL"), and
+# CONTENT_SWITCHOVER_TIME_OFFSET becomes NaN in the content schedule (the shops threw "Object.entries" errors and
+# stayed empty). Trust the page's own origin; use 0, what the backend uses when the setting is unset.
+(cd "$client" && BASE_URL=http://acde.local TRUSTED_DOMAINS=http://acde.local CONTENT_SWITCHOVER_TIME_OFFSET=0 \
+  NODE_ENV=production bun --bun node_modules/.bin/vite build) || die "vite build failed"
 [ -s "$client/dist/index.html" ] || die "website/client/dist/index.html missing"
+
+# Promotional art the app never shows is not shipped: static/merch (HabitRPG merchandise images; the merch page is
+# commented out upstream). The build fails if the built client starts referencing it. static/presskit stays: the
+# Press Kit page (footer link) shows those images and links presskit.zip.
+if grep -rqE 'static/merch|/merch/' "$client/dist" --include='*.js' --include='*.css' --include='*.html'; then
+  die "the built client references static/merch: it cannot be left out"
+fi
+rm -rf "$client/dist/static/merch"
 rm -rf "$client/node_modules"
 
 # 8. Drop dev dependencies: reinstall production dependencies only into an empty node_modules.

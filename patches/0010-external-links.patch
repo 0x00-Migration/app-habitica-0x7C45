@@ -1,0 +1,48 @@
+From 3f63a7279132cb9e4e754255112c90086f9d5bf1 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 12:19:46 +0800
+Subject: [PATCH] External links: open them in the system browser through
+ acde:open
+
+The "You are leaving Habitica" dialog opened the link with
+window.open(url, '_blank').focus(). In the Dopame OS page runtime
+window.open() opens nothing and returns null, so Continue threw
+"Cannot read properties of null (reading 'focus')" and the link never
+opened. The dialog now passes the URL to the acde:open module
+(open({ kind: 'open-link', url }), which hands http and https links to
+the default browser; the app config requests openFiles) and falls back to
+window.open() where the module does not exist.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/components/externalLinkModal.vue | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/website/client/src/components/externalLinkModal.vue b/website/client/src/components/externalLinkModal.vue
+index 0d96e3e..e352b13 100644
+--- a/website/client/src/components/externalLinkModal.vue
++++ b/website/client/src/components/externalLinkModal.vue
+@@ -200,9 +200,18 @@ export default {
+     close () {
+       this.$root.$emit('bv::hide::modal', 'external-link-modal');
+     },
+-    proceed () {
+-      window.open(this.url, '_blank').focus();
++    async proceed () {
++      const { url } = this;
+       this.close();
++      try {
++        // Dopame OS: window.open() opens nothing and returns null; links go to the system's default app
++        // (the browser for http and https) through the acde:open module.
++        const moduleName = 'acde:open';
++        const { open } = await import(/* @vite-ignore */ moduleName);
++        await open({ kind: 'open-link', url });
++      } catch (e) {
++        window.open(url, '_blank');
++      }
+     },
+   },
+ };
+-- 
+2.53.0
+

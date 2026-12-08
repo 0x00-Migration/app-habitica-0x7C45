@@ -17,7 +17,8 @@
 原项目在 `upstream/`（git 子模块，固定在上面的提交）。对它的改动都在 `patches/`，构建时由 `scripts/patches.sh apply` 打上去，不直接改原项目源码。
 
 美术素材（`habitica-images` 子模块、角色和装备图片）是 CC-BY-NC-SA（禁止商用），**不打包进应用**，继续从官方 S3 外链加载；
-没网时角色和装备图片显示不出来，核心功能不受影响。
+没网时角色和装备图片显示不出来，核心功能不受影响。客户端自带的界面图（`website/client`）随包带上，授权见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)；
+构建时去掉了没有页面用到的宣传图 `static/merch`（`static/presskit` 有「Press Kit」页在用，保留）。构建客户端时还固定了 `TRUSTED_DOMAINS` 和 `CONTENT_SWITCHOVER_TIME_OFFSET`（见 `scripts/build-upstream.sh`）。
 
 ## 改了什么
 
@@ -31,6 +32,9 @@
 | `0005-confirm-dialogs` | 客户端 25 处 `window.confirm()` 改为 bootstrap-vue 的 `this.$bvModal.msgBoxConfirm()`（按钮用现有的 `ok` / `cancel` 文案），所在方法改为 `async` | Dopame OS 页面运行时里 `confirm()` 恒返回 `false`，清空已完成待办、用宝石购买、选职业、离开队伍等需要确认的操作会被静默取消 | 完成 |
 | `0006-blocker-change-stream-errors` | `models/blocker.js` 的 `watchBlockers()`：变更流出错时记日志，连接恢复后重新打开（并重跑初始查询），不再把错误抛给没人监听的 `'error'` 事件 | MongoDB 停止、主从切换或服务端自己在 SIGTERM 时断开连接，都会让变更流报错；原代码把它转发给无人监听的事件，变成未捕获异常（Node 下进程直接退出），每次关窗口都在后端日志里留下未处理异常 | 完成 |
 | `0007-no-google-fonts` | 客户端去掉 Google Fonts：`index.html` 里 Roboto / Roboto Condensed 的样式表链接，`home.vue`、`groupPlans.vue` 里 `@import` 的 Varela Round；字体声明不变，退回系统无衬线字体 | Dopame OS 页面运行时里这些外部字体加载一直不结束（Varela Round 样式表既不触发 load 也不触发 error），首页代码块的预加载等它的 load，首页永远停在加载画面；挂住的请求还会拖住之后对其他站点的请求 | 完成 |
+| `0008-hide-unavailable-features` | 客户端隐藏做不了的功能入口：Google / Apple 登录和注册按钮、「忘记密码」（发邮件重置）、设置里的登录方式、用钱买宝石（顶栏宝石计数不再能点，购买宝石弹窗不再挂载，商店里的「购买宝石」按钮）、订阅（用户菜单、设置页签、礼物订阅、订阅提示）、群组计划入口、设置里的邮件和推送通知选项；用手上的宝石买东西和送宝石照旧 | 本应用没有支付、第三方登录、邮件和推送服务（后端的 Google 客户端 ID 只是占位，让原项目能启动），这些入口点了也不会成功 | 完成 |
+| `0009-no-loggly-script` | 客户端 `index.html` 去掉 cloudfront.loggly.com 的跟踪脚本 | 不向第三方发数据；外部请求在 Dopame OS 页面运行时里可能一直不结束 | 完成 |
+| `0010-external-links` | 「离开 Habitica」对话框点「继续」时，用 `acde:open`（`open({ kind: 'open-link', url })`）把链接交给系统默认浏览器；模块不存在时退回 `window.open()`。应用配置里加了 `openFiles` 能力 | Dopame OS 页面运行时里 `window.open()` 什么也不开、返回 `null`，原来的 `.focus()` 直接报错，外部链接打不开 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |
@@ -104,6 +108,7 @@ scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun instal
 src/                 适配层
 acde.config.jsonc    应用配置
 LICENSE              原项目的许可证
+LICENSE-ASSETS.md    随包的界面美术素材的授权（CC-BY-NC-SA 3.0）
 ```
 
 取代码时带上子模块：

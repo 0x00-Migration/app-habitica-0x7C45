@@ -112,6 +112,16 @@ if [ -z "$st" ]; then pass "(g) clone has no changes outside upstream/"; else fa
 left=$(cd "$u" && grep -rnE 'window\.confirm\(|[^.a-zA-Z_$]confirm\(' website/client/src | grep -v '@click="confirm()"' || true)
 if [ -z "$left" ]; then pass "(h) no window.confirm() in website/client/src"; else fail "(h) confirm() still used in website/client/src:"; echo "$left"; fi
 
+# (i) the client build: no external tracker script, promotional art that no page uses is left out (static/merch),
+# the press kit (used by the Press Kit page) is kept
+dist="$u/website/client/dist"
+if grep -qi 'loggly' "$dist/index.html"; then fail "(i) dist/index.html still loads loggly"; else pass "(i) no loggly script in dist/index.html"; fi
+if [ -e "$dist/static/merch" ]; then fail "(i) dist/static/merch present (must be removed by the build)"; else pass "(i) dist/static/merch absent"; fi
+if grep -rqE 'static/merch|/merch/' "$dist" --include='*.js' --include='*.css' --include='*.html'; then fail "(i) the built client references static/merch"; else pass "(i) nothing in the built client references static/merch"; fi
+if [ -s "$dist/static/presskit/presskit.zip" ]; then pass "(i) dist/static/presskit kept (the Press Kit page uses it)"; else fail "(i) dist/static/presskit/presskit.zip missing"; fi
+# a setting vite did not get is baked in as the string 'undefined' and breaks the client (see build-upstream.sh)
+if grep -rlE '"undefined"\.split\(","\)' "$dist/assets" >/dev/null 2>&1; then fail "(i) TRUSTED_DOMAINS was built as 'undefined'"; else pass "(i) TRUSTED_DOMAINS defined in the client build"; fi
+
 echo "shipped sizes: node_modules $(du -sh "$nm_dir" 2>/dev/null | cut -f1), transpiled-babel $(du -sh "$u/website/transpiled-babel" 2>/dev/null | cut -f1), common/transpiled-babel $(du -sh "$u/website/common/transpiled-babel" 2>/dev/null | cut -f1), i18n_cache $(du -sh "$u/i18n_cache" 2>/dev/null | cut -f1), client/dist $(du -sh "$u/website/client/dist" 2>/dev/null | cut -f1)"
 
 if [ $fails = 0 ]; then echo "test-build: PASS"; else echo "test-build: FAIL ($fails)"; exit 1; fi
