@@ -1,0 +1,69 @@
+From ee524915e7ee1af540b4a5127eca436ea7c0af7c Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 12:46:24 +0800
+Subject: [PATCH 11/13] Art through the backend: request S3 art from
+ /habitica-assets/
+
+The Dopame OS page runtime loads images, CSS images and sounds from other
+hosts with a loader that ends a response only when the server closes the
+connection: with Content-Length or chunked framing on a kept-alive
+connection the load never finishes, and when the bucket (through TLS)
+closes the connection the loader often reports "A payload reached EOF,
+but is not complete" although every byte arrived. Hung loads then hold
+the loader's connections, so later external loads stall too. fetch() is
+not affected, and loads from the app's own backend work.
+
+A Vite plugin replaces https://habitica-assets.s3.amazonaws.com/ with
+/habitica-assets/ in the built JS and CSS (spritesheet CSS, sprite.vue,
+sounds, the payment and features pages). The app's backend streams those
+paths from the bucket without keeping them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/vite.config.mjs | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/website/client/vite.config.mjs b/website/client/vite.config.mjs
+index dcce4d8..80cf31b 100644
+--- a/website/client/vite.config.mjs
++++ b/website/client/vite.config.mjs
+@@ -45,6 +45,28 @@ if (nconf.get('BASE_URL').indexOf('//habitica.com') !== -1) {
+   envObject['import.meta.env.TIME_TRAVEL_ENABLED'] = `false`;
+ }
+ 
++// The Dopame OS page runtime loads images, sounds and stylesheets from other hosts with a loader that only ends a
++// response when the server closes the connection: art from the S3 bucket hangs or fails ("payload reached EOF").
++// The built client asks the app's own backend for it instead (/habitica-assets/..., streamed from the bucket).
++const ART_ORIGIN = 'https://habitica-assets.s3.amazonaws.com/';
++const ART_PROXY = '/habitica-assets/';
++
++function artThroughBackend () {
++  return {
++    name: 'dopame-art-through-backend',
++    enforce: 'pre',
++    generateBundle (options, bundle) {
++      for (const file of Object.values(bundle)) {
++        if (file.type === 'chunk') {
++          file.code = file.code.replaceAll(ART_ORIGIN, ART_PROXY);
++        } else if (typeof file.source === 'string') {
++          file.source = file.source.replaceAll(ART_ORIGIN, ART_PROXY);
++        }
++      }
++    },
++  };
++}
++
+ // https://vitejs.dev/config/
+ export default defineConfig({
+   define: envObject,
+@@ -57,6 +79,7 @@ export default defineConfig({
+     dedupe: ['moment', 'lodash', 'moment-recur'],
+   },
+   plugins: [
++    artThroughBackend(),
+     vue(),
+     compression({
+       filename: 'compressed/[base]',
+-- 
+2.53.0
+

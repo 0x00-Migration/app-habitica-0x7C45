@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { handleArt, interceptRequests } from './backend/art-proxy';
 import { habiticaEnv } from './backend/env';
 import { findMongo, retryMongo } from './backend/mongo';
 import { dataDir, upstreamRoot } from './backend/paths';
@@ -88,6 +89,8 @@ async function startHabitica(dir: string, secrets: Secrets, uri: string) {
       withoutNewListeners('unhandledRejection', () => importAtRuntime(built, 'server.js')));
     server = upstreamServer(mod);
     if (!server) console.error('[habitica] upstream server.js exports no HTTP server; shutdown will not drain requests');
+    // /habitica-assets/*: art streamed from the S3 bucket (patch 0011), ahead of upstream's Express app.
+    else interceptRequests(server as unknown as Parameters<typeof interceptRequests>[0], handleArt);
   } catch (error) {
     // Upstream failed to load (a bug or a broken package, not a passing condition): say so and stop.
     console.error('[habitica] failed to load the Habitica server:', error);

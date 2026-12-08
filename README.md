@@ -16,7 +16,8 @@
 
 原项目在 `upstream/`（git 子模块，固定在上面的提交）。对它的改动都在 `patches/`，构建时由 `scripts/patches.sh apply` 打上去，不直接改原项目源码。
 
-美术素材（`habitica-images` 子模块、角色和装备图片）是 CC-BY-NC-SA（禁止商用），**不打包进应用**，继续从官方 S3 外链加载；
+美术素材（`habitica-images` 子模块、角色和装备图片）是 CC-BY-NC-SA（禁止商用），**不打包进应用**，继续从官方 S3 存储桶加载：
+页面向本应用后端请求 `/habitica-assets/…`，后端从 `https://habitica-assets.s3.amazonaws.com/…` 取来原样转给页面，不缓存、不落盘（见补丁 `0011`）；
 没网时角色和装备图片显示不出来，核心功能不受影响。客户端自带的界面图（`website/client`）随包带上，授权见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)；
 构建时去掉了没有页面用到的宣传图 `static/merch`（`static/presskit` 有「Press Kit」页在用，保留）。构建客户端时还固定了 `TRUSTED_DOMAINS` 和 `CONTENT_SWITCHOVER_TIME_OFFSET`（见 `scripts/build-upstream.sh`）。
 
@@ -35,6 +36,7 @@
 | `0008-hide-unavailable-features` | 客户端隐藏做不了的功能入口：Google / Apple 登录和注册按钮、「忘记密码」（发邮件重置）、设置里的登录方式、用钱买宝石（顶栏宝石计数不再能点，购买宝石弹窗不再挂载，商店里的「购买宝石」按钮）、订阅（用户菜单、设置页签、礼物订阅、订阅提示）、群组计划入口、设置里的邮件和推送通知选项；用手上的宝石买东西和送宝石照旧 | 本应用没有支付、第三方登录、邮件和推送服务（后端的 Google 客户端 ID 只是占位，让原项目能启动），这些入口点了也不会成功 | 完成 |
 | `0009-no-loggly-script` | 客户端 `index.html` 去掉 cloudfront.loggly.com 的跟踪脚本 | 不向第三方发数据；外部请求在 Dopame OS 页面运行时里可能一直不结束 | 完成 |
 | `0010-external-links` | 「离开 Habitica」对话框点「继续」时，用 `acde:open`（`open({ kind: 'open-link', url })`）把链接交给系统默认浏览器；模块不存在时退回 `window.open()`。应用配置里加了 `openFiles` 能力 | Dopame OS 页面运行时里 `window.open()` 什么也不开、返回 `null`，原来的 `.focus()` 直接报错，外部链接打不开 | 完成 |
+| `0011-art-through-backend` | 客户端构建（`vite.config.mjs` 里一个小插件）把产物 JS / CSS 里的 `https://habitica-assets.s3.amazonaws.com/` 换成同源的 `/habitica-assets/`（精灵图 CSS、`sprite.vue`、音效、付款成功和功能介绍页的图）；后端 `src/backend/art-proxy.ts` 把这些路径从 S3 流式转发给页面，不存储 | Dopame OS 页面运行时加载外站图片、CSS 图片和声音的加载器要等服务端关连接才结束响应：带长度或分块的 keep-alive 响应永远加载不完，S3 关连接时又常报「A payload reached EOF, but is not complete」（字节其实收全了）；挂住的加载还占着连接，拖住之后的外站加载。证据见 `docs/superpowers/notes/2026-12-04-runtime-compat.md` | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |
