@@ -3,7 +3,8 @@
 # Usage: dev-mongo.sh up [--uninitialized] | down | status
 #   up                  start (idempotent) and rs.initiate() once; data in volume habitica-dev-mongo
 #   up --uninitialized  fresh throwaway volume (habitica-dev-mongo-uninit), --replSet rs but NO rs.initiate()
-#   down                stop and remove whichever container is running (volumes are kept)
+#   down                stop and remove whichever container is running (named volumes are kept; the
+#                       anonymous volumes the mongo image declares are removed with the container)
 #   status              exit 0 and print replica set state if running, non-zero otherwise
 set -euo pipefail
 
@@ -51,7 +52,7 @@ cmd_up() {
     echo "$NAME running in mode '${cur:-unknown}', recreating as '$mode'"
     cmd_down >/dev/null
   fi
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -fv "$NAME" >/dev/null 2>&1 || true
   pull
   local vol=$VOL
   if [ $uninit = 1 ]; then
@@ -77,7 +78,7 @@ cmd_up() {
 
 cmd_down() {
   docker stop -t 20 "$NAME" >/dev/null 2>&1 || true  # graceful: mongod removes its socket
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -fv "$NAME" >/dev/null 2>&1 || true
   echo "$NAME down"
 }
 
