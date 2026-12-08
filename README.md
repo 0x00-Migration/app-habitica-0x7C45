@@ -25,7 +25,7 @@
 |---|---|---|---|
 | — | 控制器加载：`website/server/libs/routes.js` 的 `walkControllers` 扫目录再 `require`，改成静态 `import` 列表 | `acdev build` 把后端打成一个 JS 文件，运行时扫目录找不到源文件 | 计划 |
 | `0001-lockfile-git-deps-integrity` | 两个 lock 文件里 git 依赖 `moment-recur`、`vuejs-datepicker` 的 `integrity` 行去掉（`resolved` 里的提交号仍然锁定版本） | 那是 npm 自己打包算的哈希，Bun 从 GitHub 下载的包对不上，安装直接失败 | 完成 |
-| `0002-bcryptjs-and-no-heapdump` | `bcrypt` 换成 `bcryptjs`（哈希格式相同，旧密码照样能验）；去掉 `heapdump` 和它的 `SIGUSR2` 处理；`package-lock.json` 同步更新 | 两者都是安装时编译的 V8 接口扩展，Bun 加载不了 | 完成 |
+| `0002-bcryptjs-and-no-heapdump` | `bcrypt` 换成 `bcryptjs`（哈希格式相同，旧密码照样能验）；去掉 `heapdump` 和它的 `SIGUSR2` 处理；`package-lock.json` 同步更新 | `bcrypt` 本身是 N-API 扩展，但它的 `.node` 文件要靠安装脚本（node-pre-gyp 下载或编译）生成，构建用 `--ignore-scripts` 不跑安装脚本，所以装出来用不了；平台（acdev）和比赛项目卡片也都要求换成 `bcryptjs`。`heapdump` 是基于 nan 的 V8 C++ 接口扩展（不是 N-API），同样要安装脚本编译，而且它写的是 V8 堆快照，Bun 用的是 JavaScriptCore，用不上 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |

@@ -72,7 +72,7 @@ for p in mocha chai nyc; do
   if [ -e "$nm_dir/$p" ]; then fail "(c) dev dependency node_modules/$p present"; else pass "(c) dev dependency $p pruned"; fi
 done
 
-# (d) native addons: only packages on the allowlist the build printed, and every one N-API
+# (d) native addons: only packages matching the allowlist patterns the build printed, and every one N-API
 allow=$(sed -n 's/^build-upstream: native addon allowlist: //p' "$work/install-1.log" | tail -n 1)
 echo "      allowlist printed by the build: ${allow:-<none>}"
 bad=0
@@ -80,9 +80,14 @@ for f in $(cd "$u" && find node_modules -name '*.node' -type f | sort); do
   rel=${f#node_modules/}
   case $rel in @*) pkg=$(echo "$rel" | cut -d/ -f1-2) ;; *) pkg=$(echo "$rel" | cut -d/ -f1) ;; esac
   ok=0
-  for a in $allow; do [ "$a" = "$pkg" ] && ok=1; done
+  set -f # allowlist entries are shell patterns (e.g. @scope/name-*), not file names
+  for a in $allow; do
+    # shellcheck disable=SC2254
+    case $pkg in $a) ok=1 ;; esac
+  done
+  set +f
   if [ $ok = 0 ]; then echo "      not allowlisted: $f"; bad=1; continue; fi
-  if ! nm -D --defined-only "$u/$f" 2>/dev/null | grep -q ' napi_register_module_v1$'; then
+  if ! { nm -D --defined-only "$u/$f" 2>/dev/null || nm -g -U "$u/$f" 2>/dev/null; } | grep -Eq ' _?napi_register_module_v1$'; then
     echo "      not N-API: $f"; bad=1
   fi
 done

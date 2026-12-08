@@ -26,11 +26,12 @@ stamp="$up/.dopame-build-stamp"
 commit=$(tr -d ' \n' < "$root/scripts/upstream-commit")
 url=https://github.com/HabitRPG/habitica.git
 
-# Native addons allowed in upstream/node_modules (package names). Each must also be N-API (exports
-# napi_register_module_v1), which Bun loads; addons built against Node's V8 ABI are not loadable.
-# @msgpackr-extract/msgpackr-extract-linux-x64: optional fast path of msgpackr (bullmq); prebuilt, all four .node
-# files (napi/abi115 x glibc/musl) export napi_register_module_v1.
-NAPI_ALLOWLIST="@msgpackr-extract/msgpackr-extract-linux-x64"
+# Native addons allowed in upstream/node_modules: shell patterns matched against the package name. Each .node file
+# must also be N-API (exports napi_register_module_v1), which Bun loads; addons built against Node's V8 ABI are not.
+# @msgpackr-extract/msgpackr-extract-*: optional fast path of msgpackr (bullmq); prebuilt per platform (Bun installs
+# only the one for the current os/cpu, e.g. -linux-x64, -darwin-arm64). On linux-x64 all four .node files
+# (napi/abi115 x glibc/musl) export napi_register_module_v1.
+NAPI_ALLOWLIST='@msgpackr-extract/msgpackr-extract-*'
 
 log() { echo "build-upstream: $*"; }
 die() { echo "build-upstream: ERROR: $*" >&2; exit 1; }
@@ -160,6 +161,22 @@ rm -rf "$up/node_modules"
   die "bun install --production in upstream/ failed"
 
 # 9. Native addons: every *.node must belong to an allowlisted package and be N-API.
+allowed() { # allowed <package>: does it match a pattern in NAPI_ALLOWLIST?
+  set -f # the patterns must not be expanded as file names
+  for pat in $NAPI_ALLOWLIST; do
+    # shellcheck disable=SC2254
+    case $1 in $pat) set +f; return 0 ;; esac
+  done
+  set +f
+  return 1
+}
+is_napi() { # is_napi <file>: exports napi_register_module_v1 (ELF: nm -D; Mach-O: nm -g, with a leading _)
+  if command -v nm >/dev/null 2>&1; then
+    { nm -D --defined-only "$1" 2>/dev/null || nm -g -U "$1" 2>/dev/null; } | grep -Eq ' _?napi_register_module_v1$'
+  else
+    grep -q napi_register_module_v1 "$1"
+  fi
+}
 bad=""
 for f in $(cd "$up" && find node_modules -name '*.node' -type f | sort); do
   rel=${f#node_modules/}
@@ -167,16 +184,12 @@ for f in $(cd "$up" && find node_modules -name '*.node' -type f | sort); do
     @*) pkg=$(echo "$rel" | cut -d/ -f1-2) ;;
     *) pkg=$(echo "$rel" | cut -d/ -f1) ;;
   esac
-  case " $NAPI_ALLOWLIST " in
-    *" $pkg "*) ;;
-    *) bad="$bad
-  $f (package $pkg is not on the allowlist)"; continue ;;
-  esac
-  if command -v nm >/dev/null 2>&1; then
-    nm -D --defined-only "$up/$f" 2>/dev/null | grep -q ' napi_register_module_v1$' && continue
-  elif grep -q napi_register_module_v1 "$up/$f"; then
+  if ! allowed "$pkg"; then
+    bad="$bad
+  $f (package $pkg is not on the allowlist)"
     continue
   fi
+  is_napi "$up/$f" && continue
   bad="$bad
   $f (not N-API: no napi_register_module_v1)"
 done

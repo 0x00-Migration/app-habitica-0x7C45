@@ -1,16 +1,24 @@
-From 3e67676e752720d860266b5b4fa2ea95530644ce Mon Sep 17 00:00:00 2001
+From b2f4582dfd4b3a71556cb86c38619d7ea795e0a0 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Tue, 8 Dec 2026 10:32:12 +0800
 Subject: [PATCH 2/2] Replace bcrypt with bcryptjs and drop heapdump
 
-bcrypt and heapdump are native addons that are compiled at install time
-(node-pre-gyp / node-gyp) against Node's own ABI; the app runs under Bun
-with dependency install scripts disabled, so they would be missing or
-unloadable. bcryptjs is the pure-JavaScript implementation with the same
-API (hash/compare return promises when no callback is passed) and the
-same $2a$/$2b$ hash format, so existing password hashes keep working.
-heapdump was only used by a SIGUSR2 handler that writes a heap snapshot;
-the require and the handler are removed from website/server/index.js.
+bcrypt 5 is an N-API addon (node-addon-api), but its .node binary only
+exists after its install script runs (node-pre-gyp downloads a prebuilt
+binary or compiles one). The build installs dependencies with
+--ignore-scripts, so the binary is never there and require('bcrypt')
+fails. The Dopame platform (acdev) and the contest's project card both
+direct bcrypt -> bcryptjs: the pure-JavaScript implementation with the
+same API (hash/compare return promises when no callback is passed) and
+the same $2a$/$2b$ hash format, so existing password hashes keep
+working.
+
+heapdump 0.3 is a nan-based addon (it uses the V8 C++ API directly, not
+N-API) that is compiled by node-gyp in its install script, which
+--ignore-scripts also skips; it writes V8 heap snapshots, which do not
+apply to Bun's JavaScriptCore engine. It was only used by a SIGUSR2
+handler; the require and the handler are removed from
+website/server/index.js.
 
 Lockfile: package-lock.json stays the only lockfile and is kept
 consistent with package.json (regenerated with
