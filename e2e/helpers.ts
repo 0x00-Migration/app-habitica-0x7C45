@@ -39,8 +39,9 @@ function writeDesktop(dir: string): void {
 }
 
 // Starts the app (backend and one window) with storage under `home`. Calling it again with the same `home` after
-// close() is a restart: same data directory, same localStorage, same MongoDB.
-export async function launchApp(home: string): Promise<AppSession> {
+// close() is a restart: same data directory, same localStorage, same MongoDB. `env` adds to the session's
+// environment (XDG_DATA_HOME, say, to put the app's data directory somewhere known).
+export async function launchApp(home: string, env: Record<string, string> = {}): Promise<AppSession> {
   const desktop = join(home, 'e2e-desktop');
   const storage = join(home, 'e2e-storage');
   writeDesktop(desktop);
@@ -50,7 +51,7 @@ export async function launchApp(home: string): Promise<AppSession> {
     desktop,
     headless: true,
     force: true,
-    env: { HOME: home, ACDE_STORAGE: storage },
+    env: { HOME: home, ACDE_STORAGE: storage, ...env },
   });
   let closed = false;
   try {
@@ -64,12 +65,22 @@ export async function launchApp(home: string): Promise<AppSession> {
         if (closed) return;
         closed = true;
         await acde.close();
+        saveLog(acde);
       },
     };
   } catch (error) {
     await acde.close();
     throw error;
   }
+}
+
+// The whole output of the session, written to $HABITICA_E2E_LOGS (a folder) when it is set, once the session has
+// ended (so the backend's shutdown lines are in it). scripts/quality-check.sh reads these.
+function saveLog(acde: Acde): void {
+  const root = process.env.HABITICA_E2E_LOGS;
+  if (!root) return;
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 6)}.log`), logText(acde));
 }
 
 function logText(acde: Acde): string {

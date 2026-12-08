@@ -90,6 +90,13 @@ MongoDB 的许可证（SSPL）不允许随包，所以由使用者自己装好�
 空桌面，存储放在测试的临时 HOME 下），所以能开第二个窗口，也能整个关掉再打开（「关掉应用再打开」那一条）；原因写在
 `e2e/helpers.ts` 开头。失败时设 `HABITICA_E2E_EVIDENCE=<目录>` 可以留下应用会话的截图、语义树和后端日志。
 
+**稳定性检查：** `scripts/quality-check.sh`（约 12 分钟）把上面的端到端测试连跑两遍（第二遍用第一遍留下的同一个数据库），每遍之后在
+所有应用会话的后端日志里找 `unhandled` / `uncaught` / `Error:`，有就失败；再跑 `quality/stability.e2e.ts`：全新的数据目录直接进
+Habitica（不出现 MongoDB 设置页）；建一个待办、改一项存在服务端的设置（显示名）→ 完全退出 → 再打开，两样都在；关掉最后一个窗口
+后端打出正常退出的日志、没有未处理异常，再打开照常；应用运行中停掉 MongoDB：页面上的操作出现 Habitica 自己的错误提示，这时新开的
+窗口显示「暂时连不上 MongoDB」的提示页（每 5 秒自动重试），MongoDB 恢复后接口和页面操作照常，后端进程没有退出过（同一个 PID）。
+结果和截图记在 `docs/superpowers/notes/quality-evidence.md`。
+
 ## 新功能
 
 暂无。
@@ -112,6 +119,7 @@ MongoDB 的许可证（SSPL）不允许随包，所以由使用者自己装好�
 
 - 角色和装备图片从官方外链加载，没网时显示不出来（素材许可证禁止商用，不能打包）。
 - 支付、宝石购买、第三方登录、邮件通知已去掉。
+- 应用运行中 MongoDB 停了：已打开的页面上每个操作约 5 秒后出现「An unexpected error occurred.」，这期间的改动没有存下来（页面上可能先显示了，点「同步」后消失）；MongoDB 恢复后不用重启应用。
 
 ## 仓库结构
 
@@ -122,9 +130,12 @@ scripts/patches.sh   把补丁打到 upstream/ 上（apply / check / reset）
 scripts/build-upstream.sh  bun install 的 postinstall：取原项目、打补丁、装依赖、编译服务端（Babel）、生成语言包、构建前端
 scripts/upstream-commit    原项目固定的提交号（没有子模块时按它取代码）
 scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun install，检查构建结果
+scripts/quality-check.sh   稳定性检查：端到端测试连跑两遍并查后端日志，数据保留、关窗口、MongoDB 中断恢复
+scripts/dev-mongo.sh       开发和测试用的 MongoDB（docker，单节点副本集）
 src/                 适配层
 test/                适配层和补丁的单元测试（bun test）
 e2e/                 端到端测试（acdev test）：五项核心功能
+quality/             稳定性检查（scripts/quality-check.sh 运行，平时跳过）
 acde.config.jsonc    应用配置
 LICENSE              原项目的许可证
 LICENSE-ASSETS.md    随包的界面美术素材的授权（CC-BY-NC-SA 3.0）
