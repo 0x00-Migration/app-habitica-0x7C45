@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  candidateUris, findMongo, normalizeUri, probe, retryMongo, withDefaultDb, withDirectConnection,
+  candidateUris, findMongo, normalizeUri, probe, retryMongo, withDefaultDb, withDirectConnection, withSelectionTimeout,
 } from '../src/backend/mongo';
 import { loadSettings } from '../src/backend/state';
 
@@ -106,6 +106,20 @@ describe('directConnection', () => {
   });
 });
 
+describe('withSelectionTimeout', () => {
+  test('adds serverSelectionTimeoutMS=5000 after the existing parameters', () => {
+    expect(withSelectionTimeout(SOCKET_URI))
+      .toBe('mongodb://%2Ftmp%2Fmongodb-27017.sock/habitica?directConnection=true&serverSelectionTimeoutMS=5000');
+    expect(withSelectionTimeout('mongodb+srv://u:p@c.example/x')).toBe('mongodb+srv://u:p@c.example/x?serverSelectionTimeoutMS=5000');
+    expect(withSelectionTimeout('mongodb://h:1')).toBe('mongodb://h:1/?serverSelectionTimeoutMS=5000');
+  });
+
+  test('a URI that sets it already is unchanged', () => {
+    const uri = 'mongodb://h:1/x?serverSelectionTimeoutMS=20000&directConnection=true';
+    expect(withSelectionTimeout(uri)).toBe(uri);
+  });
+});
+
 describe('probe', () => {
   test('probe unreachable on closed port returns reason unreachable within 3s', async () => {
     const port = await closedPort();
@@ -154,10 +168,10 @@ describe('probe', () => {
 
 describe.skipIf(!hasDocker)('probe against other server modes', () => {
   const standalone = 'habitica-test-mongo-standalone';
-  afterAll(() => { sh(['docker', 'rm', '-f', standalone], 60_000); });
+  afterAll(() => { sh(['docker', 'rm', '-fv', standalone], 60_000); });
 
   test('a server started without --replSet returns not-replica-set', async () => {
-    sh(['docker', 'rm', '-f', standalone], 60_000);
+    sh(['docker', 'rm', '-fv', standalone], 60_000);
     const run = sh(['docker', 'run', '-d', '--name', standalone, '-p', '127.0.0.1:27018:27017', 'mongo:7.0'], 120_000);
     expect(run.code).toBe(0);
     let r = await probe('mongodb://127.0.0.1:27018/habitica?directConnection=true');
