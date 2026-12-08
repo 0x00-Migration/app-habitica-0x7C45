@@ -121,7 +121,7 @@ test.if(ENABLED)('data is kept across a full quit; closing the last window shuts
     await shot(session, 'data-after-reopen');
 
     const closed = await app.close();
-    note(`closed the last window: ${closed.text}`);
+    note(`closed the last window: ${closed.text.split('\n')[0]}`);
     await expect.poll(() => backendLines(session).some(l => l.includes('[habitica] shut down cleanly')), { timeout: 15_000 })
       .toBe(true);
     const shutdown = backendLines(session).filter(l => /SIGTERM: shutting down|shut down cleanly|exited|stopped/.test(l));
