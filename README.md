@@ -38,6 +38,7 @@
 | `0010-external-links` | 「离开 Habitica」对话框点「继续」时，用 `acde:open`（`open({ kind: 'open-link', url })`）把链接交给系统默认浏览器；模块不存在时退回 `window.open()`。应用配置里加了 `openFiles` 能力 | Dopame OS 页面运行时里 `window.open()` 什么也不开、返回 `null`，原来的 `.focus()` 直接报错，外部链接打不开 | 完成 |
 | `0011-art-through-backend` | 客户端构建（`vite.config.mjs` 里一个小插件）把产物 JS / CSS 里的 `https://habitica-assets.s3.amazonaws.com/` 换成同源的 `/habitica-assets/`（精灵图 CSS、`sprite.vue`、音效、付款成功和功能介绍页的图）；后端 `src/backend/art-proxy.ts` 把这些路径从 S3 流式转发给页面，不存储 | Dopame OS 页面运行时加载外站图片、CSS 图片和声音的加载器要等服务端关连接才结束响应：带长度或分块的 keep-alive 响应永远加载不完，S3 关连接时又常报「A payload reached EOF, but is not complete」（字节其实收全了）；挂住的加载还占着连接，拖住之后的外站加载。证据见 `docs/superpowers/notes/2026-12-04-runtime-compat.md` | 完成 |
 | `0012-no-display-contents` | 设置页每行外层的 `.d-content`（`display: contents`）改成 `display: table-row-group`；管理员封禁表单不再用 `display: contents` 的 `div` 包 `td`，表单本身就是 `<tr>` | Dopame OS 页面运行时不支持 `display: contents`，「设置 › 常规」和「网站数据」的每一行高度都是 0，看不见也点不到；`table-row-group` 在浏览器和运行时里排出来一样 | 完成 |
+| `0013-party-members-without-party` | 顶栏收到 `habitica:party-updated`（每次同步、施放群体技能都会发）时，只有用户在队伍里才重新加载队伍成员（和顶栏创建时已有的判断一样） | 不在队伍里的用户点「同步」后，客户端请求 `/api/v4/groups/party/members`，服务端回 404（找不到队伍），控制台出现未处理的 Promise 拒绝；服务端行为不变 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |

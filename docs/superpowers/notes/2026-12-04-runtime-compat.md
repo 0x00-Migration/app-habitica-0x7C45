@@ -88,3 +88,23 @@ form or a plain row per blocker.
 After: Settings > General shows every row (Username … Delete Account, Language, Date Format, Day Start Adjustment,
 …). Date Format changed MM/dd/yyyy → yyyy/MM/dd with Edit / Save (`PUT /api/v4/user` 200), `acdev stop`, a new
 `acdev dev`: the row still shows yyyy/MM/dd. No console errors.
+
+## 3. 404 for `/api/v4/groups/party/members` without a party
+
+Upstream behaviour, not a runtime problem. The header (`components/header/index.vue`) loads the party members on
+creation only when `user.party._id` is set, but its `habitica:party-updated` handler force-loads them
+unconditionally, and that event is emitted after every sync (`mixins/sync.js`: the header's Sync button, task and
+column actions that sync) and after a party spell (`mixins/spells.js`). For a user in no party the server answers 404
+(party not found); nothing catches the axios rejection, so the console gets `Unhandled promise rejection: AxiosError:
+Request failed with status code 404`.
+
+Reproduced on a client built without the fix: a fresh user (registered through the UI and through the API) loads the
+tasks page without the request; clicking Sync (or emitting `habitica:party-updated`) gives
+`GET 404 /api/v4/groups/party/members?includeAllPublicFields=true` and the unhandled rejection.
+
+Fix (patch `0013-party-members-without-party`): the handler returns when the user has no party; server semantics are
+unchanged.
+
+After: fresh user → tasks page → Sync and `habitica:party-updated`: no members request, `acdev network --failed` and
+`acdev console --level errors` empty. After creating a party (`POST /api/v4/groups`, 201) and reloading, the members
+load (`GET 200 .../party/members`, 3086 B) on creation and again on `habitica:party-updated`; the store holds the member.
