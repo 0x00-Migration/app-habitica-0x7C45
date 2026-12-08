@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "sh scripts/build-upstream.sh",
     "dev": "acdev dev",
-    "build": "acdev build",
+    "package": "acdev build",
     "check": "acdev check"
   },
   "devDependencies": {

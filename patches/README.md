@@ -22,6 +22,7 @@ git am ../patches/*.patch                 # the current patches, one commit each
 git commit -am "Short topic: what and why"
 rm -f ../patches/*.patch
 git format-patch "$base" -o ../patches    # regenerates 0001-…, 0002-…, in order
+# rename the new files to NNNN-short-topic.patch (format-patch names them after the subject)
 git switch --detach "$base" && git branch -D dopame
 cd .. && scripts/patches.sh check
 ```

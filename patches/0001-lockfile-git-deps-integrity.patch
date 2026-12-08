@@ -1,0 +1,45 @@
+From ec3fb041f77aa05589d9504bdf0edcc127bd384a Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 10:31:00 +0800
+Subject: [PATCH 1/2] Lockfiles: drop npm integrity of the two git dependencies
+
+package-lock.json pins moment-recur and website/client/package-lock.json
+pins vuejs-datepicker to a GitHub commit (resolved: git+ssh://...#<sha>)
+together with an "integrity" hash that npm computed over the tarball it
+packed itself from the git checkout. Bun fetches the same commit as the
+GitHub codeload tarball, whose bytes differ, so it aborts with
+"Integrity check failed for tarball". Removing only those two integrity
+lines lets Bun install them; the commit sha in "resolved" still pins the
+exact source.
+---
+ package-lock.json                | 1 -
+ website/client/package-lock.json | 1 -
+ 2 files changed, 2 deletions(-)
+
+diff --git a/package-lock.json b/package-lock.json
+index 378ffe3..3d78504 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -14614,7 +14614,6 @@
+     "node_modules/moment-recur": {
+       "version": "1.0.8",
+       "resolved": "git+ssh://git@github.com/HabitRPG/moment-recur.git#d3e8e6da0806f13b74dd2e4d7d9053e6a63db119",
+-      "integrity": "sha512-LaqXV3izeVQjG0EKAEQQWdneMiff5JR6oBKcfgl0uFOTeaFzLKG62psk7r2VE7RTBdhYigt6KNaLZR7GdWPEIA==",
+       "license": "Unlicense",
+       "dependencies": {
+         "moment": "<3.0.0"
+diff --git a/website/client/package-lock.json b/website/client/package-lock.json
+index 3012c98..2b70aad 100644
+--- a/website/client/package-lock.json
++++ b/website/client/package-lock.json
+@@ -10435,7 +10435,6 @@
+     "node_modules/vuejs-datepicker": {
+       "version": "1.6.2",
+       "resolved": "git+ssh://git@github.com/habitrpg/vuejs-datepicker.git#153d339e4dbebb73733658aeda1d5b7fcc55b0a0",
+-      "integrity": "sha512-XJRF+kgKRrPMruWiD+yXQH+HLj+LC4IYQA7yvFifzwfs7XVHXqYFexXYxKYQc7zDMa1eBNfcJF8YJtX2xMKSEg==",
+       "license": "MIT",
+       "peerDependencies": {
+         "vue": "^2.6.10"
+-- 
+2.53.0
+

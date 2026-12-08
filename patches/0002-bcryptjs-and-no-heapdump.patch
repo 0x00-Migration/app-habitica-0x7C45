@@ -1,0 +1,554 @@
+From 3e67676e752720d860266b5b4fa2ea95530644ce Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 10:32:12 +0800
+Subject: [PATCH 2/2] Replace bcrypt with bcryptjs and drop heapdump
+
+bcrypt and heapdump are native addons that are compiled at install time
+(node-pre-gyp / node-gyp) against Node's own ABI; the app runs under Bun
+with dependency install scripts disabled, so they would be missing or
+unloadable. bcryptjs is the pure-JavaScript implementation with the same
+API (hash/compare return promises when no callback is passed) and the
+same $2a$/$2b$ hash format, so existing password hashes keep working.
+heapdump was only used by a SIGUSR2 handler that writes a heap snapshot;
+the require and the handler are removed from website/server/index.js.
+
+Lockfile: package-lock.json stays the only lockfile and is kept
+consistent with package.json (regenerated with
+`npm uninstall bcrypt heapdump --package-lock-only` and
+`npm install bcryptjs@^2.4.3 --package-lock-only`: removes bcrypt,
+heapdump and the node-pre-gyp tree only they used, adds bcryptjs 2.4.3).
+The build installs with `bun install --frozen-lockfile`, which reads
+package-lock.json directly, fails if it does not match package.json and
+does not write a bun.lock. No bun.lock is committed: it would be a
+second ~430 KB lockfile derived from the same data that could drift
+from package-lock.json; Bun's migration of this lock gives the same
+result every time (same bun.lock sha256 on repeated migrations).
+---
+ package-lock.json               | 302 +-------------------------------
+ package.json                    |   3 +-
+ website/server/index.js         |   8 -
+ website/server/libs/password.js |   2 +-
+ 4 files changed, 10 insertions(+), 305 deletions(-)
+
+diff --git a/package-lock.json b/package-lock.json
+index 3d78504..e8f6cf7 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -19,7 +19,7 @@
+         "amazon-payments": "^0.2.9",
+         "apple-auth": "^1.0.9",
+         "babel-preset-env": "^1.7.0",
+-        "bcrypt": "^5.1.1",
++        "bcryptjs": "^2.4.3",
+         "body-parser": "^1.20.3",
+         "bootstrap": "^4.6.2",
+         "bullmq": "^5.71.1",
+@@ -45,7 +45,6 @@
+         "gulp-imagemin": "^7.1.0",
+         "gulp.spritesmith": "^6.13.0",
+         "habitica-markdown": "^4.1.0",
+-        "heapdump": "^0.3.15",
+         "helmet": "^4.6.0",
+         "in-app-purchase": "github:HabitRPG/in-app-purchase",
+         "ioredis": "^5.10.1",
+@@ -103,9 +102,6 @@
+         "npm": "^10"
+       }
+     },
+-    "../habitica-markdown/habitica-markdown": {
+-      "extraneous": true
+-    },
+     "node_modules/@aashutoshrathi/word-wrap": {
+       "version": "1.2.6",
+       "resolved": "https://registry.npmjs.org/@aashutoshrathi/word-wrap/-/word-wrap-1.2.6.tgz",
+@@ -2445,91 +2441,6 @@
+         "url": "https://opencollective.com/js-sdsl"
+       }
+     },
+-    "node_modules/@mapbox/node-pre-gyp": {
+-      "version": "1.0.11",
+-      "resolved": "https://registry.npmjs.org/@mapbox/node-pre-gyp/-/node-pre-gyp-1.0.11.tgz",
+-      "integrity": "sha512-Yhlar6v9WQgUp/He7BdgzOz8lqMQ8sU+jkCq7Wx8Myc5YFJLbEe7lgui/V7G1qB1DJykHSGwreceSaD60Y0PUQ==",
+-      "dependencies": {
+-        "detect-libc": "^2.0.0",
+-        "https-proxy-agent": "^5.0.0",
+-        "make-dir": "^3.1.0",
+-        "node-fetch": "^2.6.7",
+-        "nopt": "^5.0.0",
+-        "npmlog": "^5.0.1",
+-        "rimraf": "^3.0.2",
+-        "semver": "^7.3.5",
+-        "tar": "^6.1.11"
+-      },
+-      "bin": {
+-        "node-pre-gyp": "bin/node-pre-gyp"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/lru-cache": {
+-      "version": "6.0.0",
+-      "resolved": "https://registry.npmjs.org/lru-cache/-/lru-cache-6.0.0.tgz",
+-      "integrity": "sha512-Jo6dJ04CmSjuznwJSS3pUeWmd/H0ffTlkXXgwZi+eq1UCmqQwCh+eLsYOYCwY991i2Fah4h1BEMCx4qThGbsiA==",
+-      "dependencies": {
+-        "yallist": "^4.0.0"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/make-dir": {
+-      "version": "3.1.0",
+-      "resolved": "https://registry.npmjs.org/make-dir/-/make-dir-3.1.0.tgz",
+-      "integrity": "sha512-g3FeP20LNwhALb/6Cz6Dd4F2ngze0jz7tbzrD2wAV+o9FeNHe4rL+yK2md0J/fiSf1sa1ADhXqi5+oVwOM/eGw==",
+-      "dependencies": {
+-        "semver": "^6.0.0"
+-      },
+-      "engines": {
+-        "node": ">=8"
+-      },
+-      "funding": {
+-        "url": "https://github.com/sponsors/sindresorhus"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/make-dir/node_modules/semver": {
+-      "version": "6.3.1",
+-      "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.1.tgz",
+-      "integrity": "sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==",
+-      "bin": {
+-        "semver": "bin/semver.js"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/nopt": {
+-      "version": "5.0.0",
+-      "resolved": "https://registry.npmjs.org/nopt/-/nopt-5.0.0.tgz",
+-      "integrity": "sha512-Tbj67rffqceeLpcRXrT7vKAN8CwfPeIBgM7E6iBkmKLV7bEMwpGgYLGv0jACUsECaa/vuxP0IjEont6umdMgtQ==",
+-      "dependencies": {
+-        "abbrev": "1"
+-      },
+-      "bin": {
+-        "nopt": "bin/nopt.js"
+-      },
+-      "engines": {
+-        "node": ">=6"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/semver": {
+-      "version": "7.6.0",
+-      "resolved": "https://registry.npmjs.org/semver/-/semver-7.6.0.tgz",
+-      "integrity": "sha512-EnwXhrlwXMk9gKu5/flx5sv/an57AkRplG3hTK68W7FRDN+k+OWBj65M7719OkA82XLBxrcX0KSHj+X5COhOVg==",
+-      "dependencies": {
+-        "lru-cache": "^6.0.0"
+-      },
+-      "bin": {
+-        "semver": "bin/semver.js"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+-    "node_modules/@mapbox/node-pre-gyp/node_modules/yallist": {
+-      "version": "4.0.0",
+-      "resolved": "https://registry.npmjs.org/yallist/-/yallist-4.0.0.tgz",
+-      "integrity": "sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A=="
+-    },
+     "node_modules/@mongodb-js/saslprep": {
+       "version": "1.4.6",
+       "resolved": "https://registry.npmjs.org/@mongodb-js/saslprep/-/saslprep-1.4.6.tgz",
+@@ -3264,11 +3175,6 @@
+         "node": ">=14.6"
+       }
+     },
+-    "node_modules/abbrev": {
+-      "version": "1.0.9",
+-      "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.0.9.tgz",
+-      "integrity": "sha512-LEyx4aLEC3x6T0UguF6YILf+ntvmOaWsVfENmIW0E9H09vKlLDGelMjjSm0jkDHALj8A8quZ/HapKNigzwge+Q=="
+-    },
+     "node_modules/abort-controller": {
+       "version": "3.0.0",
+       "resolved": "https://registry.npmjs.org/abort-controller/-/abort-controller-3.0.0.tgz",
+@@ -3491,11 +3397,6 @@
+         "follow-redirects": "^1.14.0"
+       }
+     },
+-    "node_modules/aproba": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/aproba/-/aproba-2.0.0.tgz",
+-      "integrity": "sha512-lYe4Gx7QT+MKGbDsA+Z+he/Wtef0BiwDOlK/XkBrdfsh9J/jPPXbX0tE9x9cl27Tmu5gg3QUbUrQYa/y+KOHPQ=="
+-    },
+     "node_modules/arch": {
+       "version": "2.2.0",
+       "resolved": "https://registry.npmjs.org/arch/-/arch-2.2.0.tgz",
+@@ -3542,18 +3443,6 @@
+       "resolved": "https://registry.npmjs.org/archy/-/archy-1.0.0.tgz",
+       "integrity": "sha512-Xg+9RwCg/0p32teKdGMPTPnVXKD0w3DfHnFTficozsAgsvq2XenPJq/MYpzzQ/v8zrOyJn6Ds39VA4JIDwFfqw=="
+     },
+-    "node_modules/are-we-there-yet": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/are-we-there-yet/-/are-we-there-yet-2.0.0.tgz",
+-      "integrity": "sha512-Ci/qENmwHnsYo9xKIcUJN5LeDKdJ6R1Z1j9V/J5wyq8nh/mYPEpIKJbBZXtZjG04HiK7zV/p6Vs9952MrMeUIw==",
+-      "dependencies": {
+-        "delegates": "^1.0.0",
+-        "readable-stream": "^3.6.0"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+     "node_modules/argparse": {
+       "version": "1.0.10",
+       "resolved": "https://registry.npmjs.org/argparse/-/argparse-1.0.10.tgz",
+@@ -4831,19 +4720,6 @@
+         "node": ">= 0.8"
+       }
+     },
+-    "node_modules/bcrypt": {
+-      "version": "5.1.1",
+-      "resolved": "https://registry.npmjs.org/bcrypt/-/bcrypt-5.1.1.tgz",
+-      "integrity": "sha512-AGBHOG5hPYZ5Xl9KXzU5iKq9516yEmvCKDg3ecP5kX2aB6UqTeXZxk2ELnDgDm6BQSMlLt9rDB4LoSMx0rYwww==",
+-      "hasInstallScript": true,
+-      "dependencies": {
+-        "@mapbox/node-pre-gyp": "^1.0.11",
+-        "node-addon-api": "^5.0.0"
+-      },
+-      "engines": {
+-        "node": ">= 10.0.0"
+-      }
+-    },
+     "node_modules/bcrypt-pbkdf": {
+       "version": "1.0.2",
+       "resolved": "https://registry.npmjs.org/bcrypt-pbkdf/-/bcrypt-pbkdf-1.0.2.tgz",
+@@ -4852,6 +4728,12 @@
+         "tweetnacl": "^0.14.3"
+       }
+     },
++    "node_modules/bcryptjs": {
++      "version": "2.4.3",
++      "resolved": "https://registry.npmjs.org/bcryptjs/-/bcryptjs-2.4.3.tgz",
++      "integrity": "sha512-V/Hy/X9Vt7f3BbPJEi8BdVFMByHi+jNXrYkW3huaybV/kQ0KJg0Y6PkEMbn+zeT+i+SiKZ/HMqJGIIt4LZDqNQ==",
++      "license": "MIT"
++    },
+     "node_modules/bignumber.js": {
+       "version": "9.1.2",
+       "resolved": "https://registry.npmjs.org/bignumber.js/-/bignumber.js-9.1.2.tgz",
+@@ -6064,14 +5946,6 @@
+         "url": "https://paulmillr.com/funding/"
+       }
+     },
+-    "node_modules/chownr": {
+-      "version": "2.0.0",
+-      "resolved": "https://registry.npmjs.org/chownr/-/chownr-2.0.0.tgz",
+-      "integrity": "sha512-bIomtDF5KGpdogkLd9VspvFzk9KfpyyGlS8YFVZl7TGPBHL5snIOnxeshwVgPteQ9b4Eydl+pVbIyE1DcvCWgQ==",
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+     "node_modules/class-utils": {
+       "version": "0.3.6",
+       "resolved": "https://registry.npmjs.org/class-utils/-/class-utils-0.3.6.tgz",
+@@ -6547,11 +6421,6 @@
+       "resolved": "https://registry.npmjs.org/confusing-browser-globals/-/confusing-browser-globals-1.0.11.tgz",
+       "integrity": "sha512-JsPKdmh8ZkmnHxDk55FZ1TqVLvEQTvoByJZRN9jzI0UjxK/QgAmsphz7PGtqgPieQZ/CQcHWXCR7ATDNhGe+YA=="
+     },
+-    "node_modules/console-control-strings": {
+-      "version": "1.1.0",
+-      "resolved": "https://registry.npmjs.org/console-control-strings/-/console-control-strings-1.1.0.tgz",
+-      "integrity": "sha512-ty/fTekppD2fIwRvnZAVdeOiGd1c7YXEixbgJTNzqcxJWKQnjJ/V1bNEEE6hygpM3WjwHFUVK6HTjWSzV4a8sQ=="
+-    },
+     "node_modules/console-log-level": {
+       "version": "1.4.1",
+       "resolved": "https://registry.npmjs.org/console-log-level/-/console-log-level-1.4.1.tgz",
+@@ -7309,11 +7178,6 @@
+         "node": ">=0.4.0"
+       }
+     },
+-    "node_modules/delegates": {
+-      "version": "1.0.0",
+-      "resolved": "https://registry.npmjs.org/delegates/-/delegates-1.0.0.tgz",
+-      "integrity": "sha512-bd2L678uiWATM6m5Z1VzNCErI3jiGzt6HGY8OVICs40JQq/HALfbyNJmp0UDakEY4pMMaN0Ly5om/B1VI/+xfQ=="
+-    },
+     "node_modules/denque": {
+       "version": "1.5.1",
+       "resolved": "https://registry.npmjs.org/denque/-/denque-1.5.1.tgz",
+@@ -10203,33 +10067,6 @@
+       "resolved": "https://registry.npmjs.org/fs-constants/-/fs-constants-1.0.0.tgz",
+       "integrity": "sha512-y6OAwoSIf7FyjMIv94u+b5rdheZEjzR63GTyZJm5qh4Bi+2YgwLCcI/fPFZkL5PSixOt6ZNKm+w+Hfp/Bciwow=="
+     },
+-    "node_modules/fs-minipass": {
+-      "version": "2.1.0",
+-      "resolved": "https://registry.npmjs.org/fs-minipass/-/fs-minipass-2.1.0.tgz",
+-      "integrity": "sha512-V/JgOLFCS+R6Vcq0slCuaeWEdNC3ouDlJMNIsacH2VtALiu9mV4LPrHc5cDl8k5aw6J8jwgWWpiTo5RYhmIzvg==",
+-      "dependencies": {
+-        "minipass": "^3.0.0"
+-      },
+-      "engines": {
+-        "node": ">= 8"
+-      }
+-    },
+-    "node_modules/fs-minipass/node_modules/minipass": {
+-      "version": "3.3.6",
+-      "resolved": "https://registry.npmjs.org/minipass/-/minipass-3.3.6.tgz",
+-      "integrity": "sha512-DxiNidxSEK+tHG6zOIklvNOwm3hvCrbUrdtzY74U6HKTJxvIDfOUL5W5P2Ghd3DTkhhKPYGqeNUIh5qcM4YBfw==",
+-      "dependencies": {
+-        "yallist": "^4.0.0"
+-      },
+-      "engines": {
+-        "node": ">=8"
+-      }
+-    },
+-    "node_modules/fs-minipass/node_modules/yallist": {
+-      "version": "4.0.0",
+-      "resolved": "https://registry.npmjs.org/yallist/-/yallist-4.0.0.tgz",
+-      "integrity": "sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A=="
+-    },
+     "node_modules/fs-mkdirp-stream": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/fs-mkdirp-stream/-/fs-mkdirp-stream-1.0.0.tgz",
+@@ -10285,25 +10122,6 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
+-    "node_modules/gauge": {
+-      "version": "3.0.2",
+-      "resolved": "https://registry.npmjs.org/gauge/-/gauge-3.0.2.tgz",
+-      "integrity": "sha512-+5J6MS/5XksCuXq++uFRsnUd7Ovu1XenbeuIuNRJxYWjgQbPuFhT14lAvsWfqfAmnwluf1OwMjz39HjfLPci0Q==",
+-      "dependencies": {
+-        "aproba": "^1.0.3 || ^2.0.0",
+-        "color-support": "^1.1.2",
+-        "console-control-strings": "^1.0.0",
+-        "has-unicode": "^2.0.1",
+-        "object-assign": "^4.1.1",
+-        "signal-exit": "^3.0.0",
+-        "string-width": "^4.2.3",
+-        "strip-ansi": "^6.0.1",
+-        "wide-align": "^1.1.2"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+     "node_modules/gaxios": {
+       "version": "5.1.3",
+       "resolved": "https://registry.npmjs.org/gaxios/-/gaxios-5.1.3.tgz",
+@@ -11760,11 +11578,6 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
+-    "node_modules/has-unicode": {
+-      "version": "2.0.1",
+-      "resolved": "https://registry.npmjs.org/has-unicode/-/has-unicode-2.0.1.tgz",
+-      "integrity": "sha512-8Rf9Y83NBReMnx0gFzA8JImQACstCYWUplepDa9xprwwtmgEZUF0h/i5xSA625zB/I37EtrswSST6OXxwaaIJQ=="
+-    },
+     "node_modules/has-value": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/has-value/-/has-value-1.0.0.tgz",
+@@ -11860,19 +11673,6 @@
+         "node": ">= 0.4"
+       }
+     },
+-    "node_modules/heapdump": {
+-      "version": "0.3.15",
+-      "resolved": "https://registry.npmjs.org/heapdump/-/heapdump-0.3.15.tgz",
+-      "integrity": "sha512-n8aSFscI9r3gfhOcAECAtXFaQ1uy4QSke6bnaL+iymYZ/dWs9cqDqHM+rALfsHUwukUbxsdlECZ0pKmJdQ/4OA==",
+-      "hasInstallScript": true,
+-      "license": "ISC",
+-      "dependencies": {
+-        "nan": "^2.13.2"
+-      },
+-      "engines": {
+-        "node": ">=0.10.0"
+-      }
+-    },
+     "node_modules/helmet": {
+       "version": "4.6.0",
+       "resolved": "https://registry.npmjs.org/helmet/-/helmet-4.6.0.tgz",
+@@ -14326,42 +14126,6 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
+-    "node_modules/minipass": {
+-      "version": "5.0.0",
+-      "resolved": "https://registry.npmjs.org/minipass/-/minipass-5.0.0.tgz",
+-      "integrity": "sha512-3FnjYuehv9k6ovOEbyOswadCDPX1piCfhV8ncmYtHOjuPwylVWsghTLo7rabjC3Rx5xD4HDx8Wm1xnMF7S5qFQ==",
+-      "engines": {
+-        "node": ">=8"
+-      }
+-    },
+-    "node_modules/minizlib": {
+-      "version": "2.1.2",
+-      "resolved": "https://registry.npmjs.org/minizlib/-/minizlib-2.1.2.tgz",
+-      "integrity": "sha512-bAxsR8BVfj60DWXHE3u30oHzfl4G7khkSuPW+qvpd7jFRHm7dLxOjUk1EHACJ/hxLY8phGJ0YhYHZo7jil7Qdg==",
+-      "dependencies": {
+-        "minipass": "^3.0.0",
+-        "yallist": "^4.0.0"
+-      },
+-      "engines": {
+-        "node": ">= 8"
+-      }
+-    },
+-    "node_modules/minizlib/node_modules/minipass": {
+-      "version": "3.3.6",
+-      "resolved": "https://registry.npmjs.org/minipass/-/minipass-3.3.6.tgz",
+-      "integrity": "sha512-DxiNidxSEK+tHG6zOIklvNOwm3hvCrbUrdtzY74U6HKTJxvIDfOUL5W5P2Ghd3DTkhhKPYGqeNUIh5qcM4YBfw==",
+-      "dependencies": {
+-        "yallist": "^4.0.0"
+-      },
+-      "engines": {
+-        "node": ">=8"
+-      }
+-    },
+-    "node_modules/minizlib/node_modules/yallist": {
+-      "version": "4.0.0",
+-      "resolved": "https://registry.npmjs.org/yallist/-/yallist-4.0.0.tgz",
+-      "integrity": "sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A=="
+-    },
+     "node_modules/mixin-deep": {
+       "version": "1.3.2",
+       "resolved": "https://registry.npmjs.org/mixin-deep/-/mixin-deep-1.3.2.tgz",
+@@ -15430,17 +15194,6 @@
+         "node": ">=4"
+       }
+     },
+-    "node_modules/npmlog": {
+-      "version": "5.0.1",
+-      "resolved": "https://registry.npmjs.org/npmlog/-/npmlog-5.0.1.tgz",
+-      "integrity": "sha512-AqZtDUWOMKs1G/8lwylVjrdYgqA4d9nu8hc+0gzRxlDb1I10+FHBGMXs6aiQHFdCUUlqH99MUMuLfzWDNDtfxw==",
+-      "dependencies": {
+-        "are-we-there-yet": "^2.0.0",
+-        "console-control-strings": "^1.1.0",
+-        "gauge": "^3.0.0",
+-        "set-blocking": "^2.0.0"
+-      }
+-    },
+     "node_modules/nth-check": {
+       "version": "1.0.2",
+       "resolved": "https://registry.npmjs.org/nth-check/-/nth-check-1.0.2.tgz",
+@@ -15974,6 +15727,7 @@
+       "version": "4.1.1",
+       "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+       "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
++      "devOptional": true,
+       "engines": {
+         "node": ">=0.10.0"
+       }
+@@ -19587,22 +19341,6 @@
+         "node": ">=6"
+       }
+     },
+-    "node_modules/tar": {
+-      "version": "6.2.1",
+-      "resolved": "https://registry.npmjs.org/tar/-/tar-6.2.1.tgz",
+-      "integrity": "sha512-DZ4yORTwrbTj/7MZYq2w+/ZFdI6OZ/f9SFHR+71gIVUZhOQPHzVCLpvRnPgyaMpfWxxk/4ONva3GQSyNIKRv6A==",
+-      "dependencies": {
+-        "chownr": "^2.0.0",
+-        "fs-minipass": "^2.0.0",
+-        "minipass": "^5.0.0",
+-        "minizlib": "^2.1.1",
+-        "mkdirp": "^1.0.3",
+-        "yallist": "^4.0.0"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+     "node_modules/tar-fs": {
+       "version": "2.1.3",
+       "resolved": "https://registry.npmjs.org/tar-fs/-/tar-fs-2.1.3.tgz",
+@@ -19703,22 +19441,6 @@
+         "safe-buffer": "~5.1.0"
+       }
+     },
+-    "node_modules/tar/node_modules/mkdirp": {
+-      "version": "1.0.4",
+-      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.4.tgz",
+-      "integrity": "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw==",
+-      "bin": {
+-        "mkdirp": "bin/cmd.js"
+-      },
+-      "engines": {
+-        "node": ">=10"
+-      }
+-    },
+-    "node_modules/tar/node_modules/yallist": {
+-      "version": "4.0.0",
+-      "resolved": "https://registry.npmjs.org/yallist/-/yallist-4.0.0.tgz",
+-      "integrity": "sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A=="
+-    },
+     "node_modules/teeny-request": {
+       "version": "8.0.3",
+       "resolved": "https://registry.npmjs.org/teeny-request/-/teeny-request-8.0.3.tgz",
+@@ -21052,14 +20774,6 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
+-    "node_modules/wide-align": {
+-      "version": "1.1.5",
+-      "resolved": "https://registry.npmjs.org/wide-align/-/wide-align-1.1.5.tgz",
+-      "integrity": "sha512-eDMORYaPNZ4sQIuuYPDHdQvf4gyCF9rEEV/yPxGfwPkRodwEgiMUUXTx/dex+Me0wxx53S+NgUHaP7y3MGlDmg==",
+-      "dependencies": {
+-        "string-width": "^1.0.2 || 2 || 3 || 4"
+-      }
+-    },
+     "node_modules/winston": {
+       "version": "3.11.0",
+       "resolved": "https://registry.npmjs.org/winston/-/winston-3.11.0.tgz",
+diff --git a/package.json b/package.json
+index e389110..0d58dda 100644
+--- a/package.json
++++ b/package.json
+@@ -14,7 +14,7 @@
+     "amazon-payments": "^0.2.9",
+     "apple-auth": "^1.0.9",
+     "babel-preset-env": "^1.7.0",
+-    "bcrypt": "^5.1.1",
++    "bcryptjs": "^2.4.3",
+     "body-parser": "^1.20.3",
+     "bootstrap": "^4.6.2",
+     "bullmq": "^5.71.1",
+@@ -40,7 +40,6 @@
+     "gulp-imagemin": "^7.1.0",
+     "gulp.spritesmith": "^6.13.0",
+     "habitica-markdown": "^4.1.0",
+-    "heapdump": "^0.3.15",
+     "helmet": "^4.6.0",
+     "in-app-purchase": "github:HabitRPG/in-app-purchase",
+     "ioredis": "^5.10.1",
+diff --git a/website/server/index.js b/website/server/index.js
+index db86775..6434ee3 100644
+--- a/website/server/index.js
++++ b/website/server/index.js
+@@ -8,7 +8,6 @@ if (process.env.NODE_ENV !== 'production') {
+ }
+ 
+ const cluster = require('cluster');
+-const heapdump = require('heapdump');
+ 
+ const setupNconf = require('./libs/setupNconf').default;
+ 
+@@ -18,13 +17,6 @@ setupNconf();
+ // Initialize @google-cloud/trace-agent
+ require('./libs/gcpTraceAgent');
+ 
+-process.on('SIGUSR2', () => {
+-  const filename = `/tmp/heapdump-${Date.now()}.heapsnapshot`;
+-  heapdump.writeSnapshot(filename);
+-  // eslint-disable-next-line no-console
+-  console.log('Heap snapshot written to', filename);
+-});
+-
+ const logger = require('./libs/logger').default;
+ 
+ const { ENABLE_CLUSTER, CORES } = require('./libs/config');
+diff --git a/website/server/libs/password.js b/website/server/libs/password.js
+index 2a2db6d..b3401a3 100644
+--- a/website/server/libs/password.js
++++ b/website/server/libs/password.js
+@@ -1,6 +1,6 @@
+ // Utilities for working with passwords
+ import crypto from 'crypto';
+-import bcrypt from 'bcrypt';
++import bcrypt from 'bcryptjs';
+ import moment from 'moment';
+ import nconf from 'nconf';
+ import { decrypt } from './encryption';
+-- 
+2.53.0
+
