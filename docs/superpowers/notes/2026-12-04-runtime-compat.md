@@ -71,3 +71,20 @@ Fresh start, tasks page: 17 of 17 `image` loads `200 http://acde.local/habitica-
 entries. Avatar and reward art visible on the tasks page and in Shops > Market. The only external load left on the
 page is Stripe's `https://js.stripe.com/v3/` script (payments are hidden, patch 0008), which stays open and does not
 log an error.
+
+## 2. Settings > General rows invisible: `display: contents`
+
+The settings rows are components whose root is `<div class="d-content">` holding `<tr>`s, placed inside a `<table>`;
+`.d-content { display: contents }` (`assets/scss/misc.scss`) makes the rows the table's rows in browsers. The page
+runtime does not support `display: contents`, so the wrappers were blocks inside the table and every row had no height
+(the rows were in the accessibility tree only). `grep -rn "display: *contents\|d-content"` over
+`website/client/src` finds the one rule (used by 18 setting rows on Settings > General and Site Data) and one inline
+`style="display: contents"` in the admin blocker form (`<td>`s wrapped in a `<div>` inside the caller's `<tr>`).
+
+Fix (patch `0012-no-display-contents`): `.d-content` is `display: table-row-group` (a `<tbody>`-like group: the same
+layout in browsers and in the runtime); the blocker form's root is the `<tr>` itself, and the blocker list renders the
+form or a plain row per blocker.
+
+After: Settings > General shows every row (Username … Delete Account, Language, Date Format, Day Start Adjustment,
+…). Date Format changed MM/dd/yyyy → yyyy/MM/dd with Edit / Save (`PUT /api/v4/user` 200), `acdev stop`, a new
+`acdev dev`: the row still shows yyyy/MM/dd. No console errors.

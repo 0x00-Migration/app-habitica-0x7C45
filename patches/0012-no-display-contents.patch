@@ -1,0 +1,115 @@
+From 5cc7f91a15b134bbde0f241648cde73482c28655 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 12:47:03 +0800
+Subject: [PATCH 12/13] No display: contents: settings rows as a row group,
+ blocker form as a row
+
+The Dopame OS page runtime ignores display: contents. Settings pages
+wrap each setting's <tr>s in <div class="d-content"> inside a <table>,
+so every row of Settings > General and Settings > Site Data had no
+height. The wrapper is now display: table-row-group, which lays the
+rows out the same way in browsers and in the runtime.
+
+The admin blocker form wrapped its <td>s in <div style="display:
+contents"> inside the caller's <tr>; its root is now the <tr> itself and
+the blocker list renders either the form or a plain row per blocker.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/assets/scss/misc.scss      |  4 ++-
+ .../components/admin/blocker/blocker_form.vue |  4 +--
+ .../src/components/admin/blocker/index.vue    | 30 +++++++++----------
+ 3 files changed, 20 insertions(+), 18 deletions(-)
+
+diff --git a/website/client/src/assets/scss/misc.scss b/website/client/src/assets/scss/misc.scss
+index 0fe21f0..38366b2 100644
+--- a/website/client/src/assets/scss/misc.scss
++++ b/website/client/src/assets/scss/misc.scss
+@@ -17,7 +17,9 @@
+ }
+ 
+ .d-content {
+-  display: contents;
++  // Settings rows: a wrapper of <tr>s inside a <table>. A row group lays them out as display: contents would, also
++  // where display: contents is not supported (the Dopame OS page runtime).
++  display: table-row-group;
+ }
+ 
+ * {
+diff --git a/website/client/src/components/admin/blocker/blocker_form.vue b/website/client/src/components/admin/blocker/blocker_form.vue
+index d94ff22..d43e47d 100644
+--- a/website/client/src/components/admin/blocker/blocker_form.vue
++++ b/website/client/src/components/admin/blocker/blocker_form.vue
+@@ -1,5 +1,5 @@
+ <template>
+-  <div style="display: contents">
++  <tr>
+     <td>
+       <select
+         v-model="blocker.type"
+@@ -62,7 +62,7 @@
+         <span>Cancel</span>
+       </button>
+     </td>
+-  </div>
++  </tr>
+ </template>
+ 
+ <style lang="scss" scoped>
+diff --git a/website/client/src/components/admin/blocker/index.vue b/website/client/src/components/admin/blocker/index.vue
+index 54eca6f..488d574 100644
+--- a/website/client/src/components/admin/blocker/index.vue
++++ b/website/client/src/components/admin/blocker/index.vue
+@@ -52,25 +52,25 @@
+           </tr>
+         </thead>
+         <tbody>
+-          <tr v-if="showCreateForm">
+-            <BlockerForm
+-              :is-new="true"
+-              :blocker="newBlocker"
+-              @save="createBlocker"
+-              @cancel="showCreateForm = false"
+-            />
+-          </tr>
+-          <tr
+-            v-for="blocker in blockers"
+-            :key="blocker._id"
+-          >
++          <BlockerForm
++            v-if="showCreateForm"
++            :is-new="true"
++            :blocker="newBlocker"
++            @save="createBlocker"
++            @cancel="showCreateForm = false"
++          />
++          <template v-for="blocker in blockers">
+             <BlockerForm
+               v-if="blocker._id === editedBlockerId"
++              :key="blocker._id"
+               :blocker="blocker"
+               @save="saveBlocker(blocker)"
+               @cancel="editedBlockerId = null"
+             />
+-            <template v-else>
++            <tr
++              v-else
++              :key="blocker._id"
++            >
+               <td>{{ getTypeName(blocker.type) }}</td>
+               <td>{{ getAreaName(blocker.area) }}</td>
+               <td>{{ blocker.value }}</td>
+@@ -99,8 +99,8 @@
+                   ></span>
+                 </button>
+               </td>
+-            </template>
+-          </tr>
++            </tr>
++          </template>
+         </tbody>
+       </table>
+     </div>
+-- 
+2.53.0
+
