@@ -81,6 +81,45 @@ describe('handleArt behind interceptRequests', () => {
     expect(calls).toBe(2);
   });
 
+  test('an error answer has no body and Content-Length 0, not the bucket\'s length', async () => {
+    answer = () => new Response('<Error><Code>AccessDenied</Code></Error>', {
+      status: 403,
+      headers: { 'content-type': 'application/xml', 'content-length': '39', etag: '"x"' },
+    });
+    const r = await fetch(`${base}/habitica-assets/does-not-exist.png`);
+    expect(r.status).toBe(404);
+    expect(r.headers.get('content-length')).toBe('0');
+    expect(r.headers.get('content-type')).toBeNull();
+    expect(r.headers.get('etag')).toBeNull();
+    expect(await r.text()).toBe('');
+  });
+
+  test('a 304 keeps its validators but no length', async () => {
+    answer = () => new Response(null, { status: 304, headers: { etag: '"e"', 'content-length': '415' } });
+    const r = await fetch(`${base}/habitica-assets/x.png`, { headers: { 'if-none-match': '"e"' } });
+    expect(r.status).toBe(304);
+    expect(r.headers.get('etag')).toBe('"e"');
+    expect(r.headers.get('content-length')).toBeNull();
+  });
+
+  test('the bucket is asked not to follow redirects; a redirect is an empty 502', async () => {
+    const inits: RequestInit[] = [];
+    answer = () => { throw new TypeError('unexpected redirect'); };
+    const local = createServer();
+    interceptRequests(local, (req, res) => handleArt(req, res, async (url, init) => { inits.push(init); return answer(); }));
+    await new Promise<void>(r => local.listen(0, '127.0.0.1', r));
+    try {
+      const r = await fetch(`http://127.0.0.1:${(local.address() as AddressInfo).port}/habitica-assets/x.png`);
+      expect(r.status).toBe(502);
+      expect(r.headers.get('content-length')).toBe('0');
+      expect(await r.text()).toBe('');
+      expect(inits.length).toBeGreaterThan(0);
+      for (const init of inits) expect(init.redirect).toBe('error');
+    } finally {
+      local.close();
+    }
+  });
+
   test('only GET and HEAD', async () => {
     expect((await fetch(`${base}/habitica-assets/x.png`, { method: 'POST' })).status).toBe(405);
   });

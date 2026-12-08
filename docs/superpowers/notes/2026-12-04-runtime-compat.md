@@ -61,7 +61,7 @@ Art is loaded same-origin: patch `0011-art-through-backend` adds a Vite plugin t
 `src/backend/art-proxy.ts` (installed in front of upstream's Express handler) streams
 `/habitica-assets/<key>` from the bucket: GET/HEAD only, keys limited to `[A-Za-z0-9_.%/-]` without `..` or empty
 segments, `If-None-Match` / `If-Modified-Since` passed on, `Content-Type`, `Content-Length`, `ETag`,
-`Last-Modified` passed back, bucket 403 (missing key) → 404, failure → 502, 30 s limit → 504. Nothing is cached or
+`Last-Modified` passed back, bucket 403 (missing key) → 404, failure → 502, 30 s limit → 504; error answers are empty with `Content-Length: 0`, redirects are not followed. Nothing is cached or
 written; the art is neither shipped nor stored.
 
 ### After the fix

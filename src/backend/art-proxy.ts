@@ -36,13 +36,13 @@ export function handleArt(req: IncomingMessage, res: ServerResponse, fetchImpl: 
   const url = artUrl(req.url ?? '');
   if (url === null) {
     if ((req.url ?? '').startsWith(ART_PREFIX)) {
-      res.writeHead(404).end();
+      res.writeHead(404, { 'content-length': '0' }).end();
       return true;
     }
     return false;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD' }).end();
+    res.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0' }).end();
     return true;
   }
   void streamArt(req, res, url, fetchImpl);
@@ -60,7 +60,8 @@ async function streamArt(req: IncomingMessage, res: ServerResponse, url: string,
     if (typeof v === 'string') headers[name] = v;
   }
   try {
-    const init = { method: req.method, headers, signal: abort.signal };
+    // redirect: 'error': only the bucket's own answer is passed on, never one from a host it redirects to.
+    const init: RequestInit = { method: req.method, headers, signal: abort.signal, redirect: 'error' };
     let upstream: Response;
     try {
       upstream = await fetchImpl(url, init);
@@ -79,8 +80,17 @@ async function streamArt(req: IncomingMessage, res: ServerResponse, url: string,
     if (upstream.headers.get('content-encoding')) delete out['content-length'];
     // 403 is what the bucket answers for a key that does not exist.
     const status = upstream.status === 403 ? 404 : upstream.status;
+    if (status >= 400) {
+      // The bucket's error body is not passed on: the page gets an empty answer that says so (a Content-Length of
+      // the bucket's body with no bytes would leave the page's loader waiting for them).
+      await upstream.body?.cancel().catch(() => {});
+      res.writeHead(status, { 'content-length': '0' }).end();
+      return;
+    }
+    // A 304 has no body; its validators stay, a length does not.
+    if (status === 304) delete out['content-length'];
     res.writeHead(status, out);
-    if (req.method === 'HEAD' || !upstream.body || status === 304 || status >= 400) {
+    if (req.method === 'HEAD' || !upstream.body || status === 304) {
       await upstream.body?.cancel().catch(() => {});
       res.end();
       return;
@@ -97,7 +107,7 @@ async function streamArt(req: IncomingMessage, res: ServerResponse, url: string,
     }
     if (abort.signal.aborted && (abort.signal.reason as Error | undefined)?.message === 'client closed') return;
     const timedOut = abort.signal.aborted;
-    res.writeHead(timedOut ? 504 : 502).end();
+    res.writeHead(timedOut ? 504 : 502, { 'content-length': '0' }).end();
     console.log(`[habitica] art ${url}: ${timedOut ? 'timed out' : (error as Error).message}`);
   } finally {
     clearTimeout(timer);
