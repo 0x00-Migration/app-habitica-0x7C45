@@ -68,6 +68,19 @@ describe('handleArt behind interceptRequests', () => {
     expect((await fetch(`${base}/habitica-assets/none.png`)).status).toBe(502);
   });
 
+  test('a reset connection is retried once', async () => {
+    let calls = 0;
+    answer = () => {
+      calls += 1;
+      if (calls === 1) throw new Error('ECONNRESET');
+      return new Response('again', { headers: { 'content-type': 'image/png' } });
+    };
+    const r = await fetch(`${base}/habitica-assets/x.png`);
+    expect(r.status).toBe(200);
+    expect(await r.text()).toBe('again');
+    expect(calls).toBe(2);
+  });
+
   test('only GET and HEAD', async () => {
     expect((await fetch(`${base}/habitica-assets/x.png`, { method: 'POST' })).status).toBe(405);
   });

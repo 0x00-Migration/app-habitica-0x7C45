@@ -60,7 +60,16 @@ async function streamArt(req: IncomingMessage, res: ServerResponse, url: string,
     if (typeof v === 'string') headers[name] = v;
   }
   try {
-    const upstream = await fetchImpl(url, { method: req.method, headers, signal: abort.signal });
+    const init = { method: req.method, headers, signal: abort.signal };
+    let upstream: Response;
+    try {
+      upstream = await fetchImpl(url, init);
+    } catch (error) {
+      // A kept-alive connection to the bucket that was closed meanwhile fails at once (ECONNRESET): one retry on a
+      // new connection. GET and HEAD are safe to repeat.
+      if (abort.signal.aborted) throw error;
+      upstream = await fetchImpl(url, init);
+    }
     const out: Record<string, string> = {};
     for (const name of FORWARD_RESPONSE) {
       const v = upstream.headers.get(name);
