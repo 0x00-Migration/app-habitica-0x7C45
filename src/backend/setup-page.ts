@@ -31,9 +31,9 @@ export function redact(s: string): string {
 export function renderSetup(result: ProbeResult): string {
   const reason = result.ok ? null : REASONS[result.reason];
   return template
-    .replaceAll('{{REASON_ZH}}', escapeHtml(reason?.zh ?? ''))
-    .replaceAll('{{REASON_EN}}', escapeHtml(reason?.en ?? ''))
-    .replaceAll('{{DETAIL}}', escapeHtml(result.ok ? '' : redact(result.detail)));
+    .replaceAll('{{REASON_ZH}}', () => escapeHtml(reason?.zh ?? ''))
+    .replaceAll('{{REASON_EN}}', () => escapeHtml(reason?.en ?? ''))
+    .replaceAll('{{DETAIL}}', () => escapeHtml(result.ok ? '' : redact(result.detail)));
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -69,7 +69,10 @@ export function serveSetup(
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     if (req.method === 'POST' && path === '/__setup/retry') {
       if (recovering) return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
-      if (busy) return send(res, 409, 'application/json', JSON.stringify({ ok: false, detail: 'retry in progress' }));
+      if (busy) return send(res, 409, 'application/json', JSON.stringify({
+        ok: false, reasonZh: '另一个窗口正在重试，请稍候。', reasonEn: 'Another window is retrying; please wait.',
+        detail: 'retry in progress',
+      }));
       busy = true;
       try {
         let uri: string | undefined;

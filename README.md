@@ -233,7 +233,7 @@ mkdir -p ~/mongo-data && mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127
 
 **数据放在哪：** 账号、任务等都在 MongoDB 的 `habitica` 数据库里。应用数据目录（运行时给的 `ACDE_APP_DATA`）里有
 `secrets.json`（会话密钥，删掉会让所有人重新登录）、`settings.json`（自定义 MongoDB 地址）和 `content_cache/`（运行时生成的
-内容缓存）。可以同时开多个窗口，它们共用一个后端。
+内容缓存）。可以同时开多个窗口：桌面会话遵守 `lifetime: "app"` 时它们共用一个后端，否则每个窗口可能各起一个后端（都用同一个数据目录和同一个 MongoDB）。
 
 ## 已知问题
 
@@ -272,7 +272,7 @@ src/server.ts        薄后端入口
 src/backend/         找 MongoDB、环境变量、设置页、中断提示、美术代理、关机
 src/setup/           MongoDB 设置页
 test/                适配层和补丁的单元测试（bun test）
-e2e/                 端到端测试（acdev test）：五项核心功能
+e2e/                 核心功能的端到端测试（9 项，acdev test）
 quality/             稳定性检查（scripts/quality-check.sh 运行，平时跳过）
 docs/superpowers/    设计、实验记录、页面运行时问题的复现、质量检查证据
 acde.config.jsonc    应用配置

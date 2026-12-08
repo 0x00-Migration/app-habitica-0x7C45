@@ -6,7 +6,7 @@ applied to its working tree at build time (`scripts/patches.sh apply`). The orig
 Rules:
 
 - One patch, one change. Every patch is listed in the README's 「改了什么」 section with what it changes and why.
-- File names are `NNNN-short-topic.patch` (`0001-static-controller-imports.patch`): the number is the order they are
+- File names are `NNNN-short-topic.patch` (`0001-lockfile-git-deps-integrity.patch`): the number is the order they are
   applied in.
 - Patches are made with `git format-patch`, so each carries its own message explaining the change.
 

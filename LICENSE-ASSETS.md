@@ -18,7 +18,8 @@ From the upstream `LICENSE` (https://github.com/HabitRPG/habitica/blob/develop/L
   same licence. Do not sell or monetise this package.
 
 **Not shipped:** the character and equipment art (the `habitica-images` repository: avatars, gear, pets, mounts, quest
-and background images). The client loads it from Habitica's own servers at run time; offline it is simply not shown.
+and background images). The client loads it from Habitica's own servers at run time, through this app's backend pass-through
+(`/habitica-assets/`), which does not cache or store it; offline it is simply not shown.
 Promotional images that no page uses (`static/merch`) are removed from the build.
 
 **Code:** Habitica's source code is GPL-3.0 (GNU General Public License, version 3,

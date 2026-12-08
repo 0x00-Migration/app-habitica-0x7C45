@@ -18,6 +18,39 @@ describe('setup page', () => {
     expect(html).not.toContain('{{');
   });
 
+  test('a $& or $\' in the error detail is shown literally', () => {
+    const html = renderSetup({ ok: false, reason: 'unreachable', detail: "cost $& and $' and $`" });
+    expect(html).toContain("cost $&#38; and $&#39; and $`");
+    expect(html).not.toContain('{{');
+  });
+
+  test('a second retry while one runs gets a 409 with the same answer shape', async () => {
+    const srv = createServer();
+    await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+    const port = (srv.address() as { port: number }).port;
+    await new Promise(r => srv.close(r));
+    process.env.PORT = String(port);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const fail: ProbeResult = { ok: false, reason: 'unreachable', detail: 'x' };
+    const server = serveSetup(fail, async () => { await gate; return fail; }, () => {});
+    await Bun.sleep(100);
+    const url = `http://127.0.0.1:${port}/__setup/retry`;
+    const first = fetch(url, { method: 'POST', body: '{}' });
+    await Bun.sleep(50);
+    const second = await fetch(url, { method: 'POST', body: '{}' });
+    expect(second.status).toBe(409);
+    const body = await second.json();
+    expect(body.ok).toBe(false);
+    expect(body.reasonZh).toBeString();
+    expect(body.reasonEn).toBeString();
+    expect(body.detail).toBe('retry in progress');
+    release();
+    await first;
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+  });
+
   test('redact hides credentials', () => {
     expect(redact('mongodb://u:p@h:1/x and mongodb+srv://a@b/c')).toBe('mongodb://***@h:1/x and mongodb+srv://***@b/c');
   });

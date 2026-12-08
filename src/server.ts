@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { handleArt, interceptRequests } from './backend/art-proxy';
 import { habiticaEnv } from './backend/env';
+import { shouldExitOnError } from './backend/fatal';
 import { findMongo, retryMongo, withSelectionTimeout } from './backend/mongo';
 import { handleOffline } from './backend/offline-page';
 import { dataDir, upstreamRoot } from './backend/paths';
@@ -33,9 +34,21 @@ function onUnhandledRejection(reason: unknown) {
   console.error('[habitica] unhandled rejection:', reason);
 }
 
-// Log, never exit: a crash loop would make the runtime stop restarting the backend (4 crashes a minute).
+// The HTTP server that serves now (setup page or upstream's). Once it listens, errors are logged and never exit: a
+// crash loop would make the runtime stop restarting the backend (4 crashes a minute). Before that (a failed listen,
+// say) nothing can serve the window, so the process exits and the runtime restarts it.
+let serving: { listening: boolean } | undefined;
+
+function onUncaughtException(error: unknown) {
+  console.error('[habitica] uncaught exception:', error);
+  if (shouldExitOnError(serving)) {
+    console.error('[habitica] not listening yet: exiting so the runtime restarts the backend');
+    process.exit(1);
+  }
+}
+
 process.on('unhandledRejection', onUnhandledRejection);
-process.on('uncaughtException', error => console.error('[habitica] uncaught exception:', error));
+process.on('uncaughtException', onUncaughtException);
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
@@ -92,6 +105,7 @@ async function startHabitica(dir: string, secrets: Secrets, uri: string) {
     const mod = await withoutNewListeners('SIGTERM', () =>
       withoutNewListeners('unhandledRejection', () => importAtRuntime(built, 'server.js')));
     server = upstreamServer(mod);
+    serving = server as unknown as { listening: boolean } | undefined;
     if (!server) console.error('[habitica] upstream server.js exports no HTTP server; shutdown will not drain requests');
     // Ahead of upstream's Express app: /habitica-assets/* (art streamed from the S3 bucket, patch 0011), and the page
     // itself while the MongoDB connection is down (see offline-page.ts). readyState 0 is "disconnected": mongoose
@@ -128,6 +142,9 @@ async function main() {
   console.error(`[habitica] no usable MongoDB: ${mongo.reason}: ${redact(mongo.detail)}`);
   // Once a retry succeeds the setup page steps aside and Habitica starts here, on the same port: no restart needed.
   const setup = serveSetup(mongo, uri => retryMongo(dir, uri), uri => startHabitica(dir, secrets, uri));
+  serving = setup;
+  // A failed listen (port taken, no permission) is an 'error' event: with no listener it would only be logged above.
+  setup.once('error', error => onUncaughtException(error));
   stopCurrent = async () => { await closeServer(setup, DRAIN_MS); };
 }
 
