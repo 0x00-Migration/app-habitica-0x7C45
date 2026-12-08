@@ -1,0 +1,40 @@
+From 7b4d23efe048a4d83d897997327bd688ed44e2c7 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 10:49:27 +0800
+Subject: [PATCH 3/4] Content cache path from HABITICA_CONTENT_CACHE_PATH
+
+The install directory is read-only at run time, but the production code writes the
+content cache into <upstream>/content_cache/. Read the directory from
+HABITICA_CONTENT_CACHE_PATH (default unchanged) and create it on first write.
+---
+ website/server/libs/content.js | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/website/server/libs/content.js b/website/server/libs/content.js
+index 97d04a6..a1bcb82 100644
+--- a/website/server/libs/content.js
++++ b/website/server/libs/content.js
+@@ -6,7 +6,11 @@ import nconf from 'nconf';
+ import common from '../../common';
+ import packageInfo from '../../../package.json';
+ 
+-export const CONTENT_CACHE_PATH = path.join(__dirname, '/../../../content_cache/');
++// The install directory can be read-only: HABITICA_CONTENT_CACHE_PATH moves the cache elsewhere.
++const CONTENT_CACHE_DIR = nconf.get('HABITICA_CONTENT_CACHE_PATH');
++export const CONTENT_CACHE_PATH = CONTENT_CACHE_DIR
++  ? `${CONTENT_CACHE_DIR.replace(/\/+$/, '')}/`
++  : path.join(__dirname, '/../../../content_cache/');
+ const SWITCHOVER_TIME = nconf.get('CONTENT_SWITCHOVER_TIME_OFFSET') || 0;
+ 
+ const MOBILE_FILTER = ['achievements', 'questSeriesAchievements', 'animalColorAchievements', 'animalSetAchievements',
+@@ -142,6 +146,7 @@ export function serveContent (res, language, filter, isProd) {
+         'Content-Type': 'application/json',
+       });
+       const jsonResString = getLocalizedContentResponse(language, filterObj);
++      fs.mkdirSync(CONTENT_CACHE_PATH, { recursive: true });
+       fs.writeFileSync(
+         `${CONTENT_CACHE_PATH}${cachedName}.json`,
+         jsonResString,
+-- 
+2.53.0
+

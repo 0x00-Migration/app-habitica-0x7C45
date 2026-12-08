@@ -1,0 +1,29 @@
+From c7b3c0afee3ca6d9faea6760ada730657755f976 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 10:49:27 +0800
+Subject: [PATCH 4/4] Skip email when no worker queue is configured
+
+In production sendTxn calls worker.sendJob, which rejects (Queue email does not exist)
+when WORKER_REDIS_URL is unset. Callers do not await it, so every sign-up logged an
+unhandled rejection. Return null instead, as for non-production.
+---
+ website/server/libs/email.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/website/server/libs/email.js b/website/server/libs/email.js
+index 9a3ce69..00e0efa 100644
+--- a/website/server/libs/email.js
++++ b/website/server/libs/email.js
+@@ -147,7 +147,8 @@ export async function sendTxn (mailingInfoArray, emailType, variables, personalV
+     });
+   }
+ 
+-  if (IS_PROD && mailingInfoArray.length > 0) {
++  // Without a worker queue (WORKER_REDIS_URL unset) sendJob would reject: send nothing.
++  if (IS_PROD && nconf.get('WORKER_REDIS_URL') && mailingInfoArray.length > 0) {
+     return worker.sendJob('email', {
+       identifier: emailType,
+       data: {
+-- 
+2.53.0
+
