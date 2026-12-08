@@ -37,9 +37,20 @@ wait_for() { # $1 = mongosh expression that must succeed
 }
 
 cmd_up() {
-  local uninit=0
-  [ "${1:-}" = "--uninitialized" ] && uninit=1
-  if running; then echo "$NAME already running"; return 0; fi
+  local uninit=0 mode=normal
+  case "${1:-}" in
+    "") ;;
+    --uninitialized) uninit=1; mode=uninitialized ;;
+    *) echo "usage: $0 up [--uninitialized]" >&2; exit 2 ;;
+  esac
+  [ $# -le 1 ] || { echo "usage: $0 up [--uninitialized]" >&2; exit 2; }
+  if running; then
+    local cur
+    cur=$(docker inspect -f '{{index .Config.Labels "habitica.dev-mongo.mode"}}' "$NAME" 2>/dev/null || true)
+    if [ "$cur" = "$mode" ]; then echo "$NAME already running ($mode)"; return 0; fi
+    echo "$NAME running in mode '${cur:-unknown}', recreating as '$mode'"
+    cmd_down >/dev/null
+  fi
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   pull
   local vol=$VOL
@@ -50,7 +61,7 @@ cmd_up() {
   rm -f "$SOCK" 2>/dev/null || true  # stale socket is owned by the container uid; mongod unlinks it itself on start
   # --unixSocketPrefix /tmp + -v /tmp:/tmp exposes the socket on the host;
   # --filePermissions 0777 lets the host user (not the container's mongodb uid) connect.
-  docker run -d --name "$NAME" \
+  docker run -d --name "$NAME" --label "habitica.dev-mongo.mode=$mode" \
     -p 127.0.0.1:27017:27017 \
     -v "$vol":/data/db -v /tmp:/tmp \
     "$IMAGE" --replSet rs --bind_ip_all --unixSocketPrefix /tmp --filePermissions 0777 >/dev/null
