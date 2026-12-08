@@ -28,6 +28,7 @@
 | `0002-bcryptjs-and-no-heapdump` | `bcrypt` 换成 `bcryptjs`（哈希格式相同，旧密码照样能验）；去掉 `heapdump` 和它的 `SIGUSR2` 处理；`package-lock.json` 同步更新 | `bcrypt` 本身是 N-API 扩展，但它的 `.node` 文件要靠安装脚本（node-pre-gyp 下载或编译）生成，构建用 `--ignore-scripts` 不跑安装脚本，所以装出来用不了；平台（acdev）和比赛项目卡片也都要求换成 `bcryptjs`。`heapdump` 是基于 nan 的 V8 C++ 接口扩展（不是 N-API），同样要安装脚本编译，而且它写的是 V8 堆快照，Bun 用的是 JavaScriptCore，用不上 | 完成 |
 | `0003-content-cache-path-from-env` | `content` 缓存目录可由环境变量 `HABITICA_CONTENT_CACHE_PATH` 指定（默认不变），第一次写缓存时创建目录 | 安装目录运行时只读，而生产模式的代码把缓存写进 `upstream/content_cache/` | 完成 |
 | `0004-skip-email-without-worker` | 没有配置 `WORKER_REDIS_URL` 时，`sendTxn` 直接返回 `null`，不调用 `worker.sendJob` | 生产模式下 `sendJob` 会因队列不存在而 reject，调用方不 await，每次注册都在后端日志里留一条未处理的 rejection | 完成 |
+| `0005-confirm-dialogs` | 客户端 25 处 `window.confirm()` 改为 bootstrap-vue 的 `this.$bvModal.msgBoxConfirm()`（按钮用现有的 `ok` / `cancel` 文案），所在方法改为 `async` | Dopame OS 页面运行时里 `confirm()` 恒返回 `false`，清空已完成待办、用宝石购买、选职业、离开队伍等需要确认的操作会被静默取消 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |

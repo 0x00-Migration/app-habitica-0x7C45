@@ -1,0 +1,446 @@
+From cc0648fe7fd6e1f221796652a85d512eb5650367 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 10:53:19 +0800
+Subject: [PATCH 5/5] Replace window.confirm with the bootstrap-vue confirm box
+
+In the Dopame OS page runtime window.confirm() always returns false, so every guarded action (clear completed
+todos, buy with gems, choose class, leave party, ...) was silently cancelled. Use this.$bvModal.msgBoxConfirm()
+with the existing 'ok' / 'cancel' strings instead, and make the enclosing methods async.
+---
+ .../components/achievements/chooseClass.vue   |  8 +++++--
+ .../user-support/subscriptionAndPerks.vue     |  8 +++++--
+ .../src/components/admin/blocker/index.vue    |  6 ++++-
+ website/client/src/components/appFooter.vue   |  6 ++++-
+ .../challenges/closeChallengeModal.vue        |  6 ++++-
+ .../client/src/components/groups/group.vue    | 14 ++++++++---
+ .../src/components/groups/groupFormModal.vue  |  6 ++++-
+ .../src/components/groups/publicGuildItem.vue |  6 ++++-
+ .../components/groups/questActions.mixin.js   | 21 ++++++++++++----
+ .../components/groups/questSidebarSection.vue |  6 ++++-
+ .../notifications/groupTaskApproval.vue       |  6 ++++-
+ .../header/notifications/guildInvitation.vue  |  6 ++++-
+ .../header/notifications/partyInvitation.vue  |  6 ++++-
+ .../src/components/messages/messageCard.vue   |  6 ++++-
+ .../components/shops/market/keysToKennel.vue  | 24 ++++++++++++++-----
+ .../components/tasks/clearCompletedTodos.vue  |  8 +++++--
+ .../client/src/mixins/avatarEditUtilities.js  | 12 ++++++++--
+ .../settings/components/inlineSettingMixin.js | 16 +++++++++----
+ 18 files changed, 136 insertions(+), 35 deletions(-)
+
+diff --git a/website/client/src/components/achievements/chooseClass.vue b/website/client/src/components/achievements/chooseClass.vue
+index fbfc777..1300ac4 100644
+--- a/website/client/src/components/achievements/chooseClass.vue
++++ b/website/client/src/components/achievements/chooseClass.vue
+@@ -238,8 +238,12 @@ export default {
+     close () {
+       this.$root.$emit('bv::hide::modal', 'choose-class');
+     },
+-    clickSelectClass (heroClass) {
+-      if (this.user.flags.classSelected && !window.confirm(this.$t('changeClassConfirmCost'))) return; // eslint-disable-line no-alert
++    async clickSelectClass (heroClass) {
++      if (this.user.flags.classSelected && !await this.$bvModal.msgBoxConfirm(this.$t('changeClassConfirmCost'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+       this.$store.dispatch('user:changeClass', { query: { class: heroClass } });
+     },
+     clickDisableClasses () {
+diff --git a/website/client/src/components/admin/admin-panel/user-support/subscriptionAndPerks.vue b/website/client/src/components/admin/admin-panel/user-support/subscriptionAndPerks.vue
+index 8a0ee7d..cc74423 100644
+--- a/website/client/src/components/admin/admin-panel/user-support/subscriptionAndPerks.vue
++++ b/website/client/src/components/admin/admin-panel/user-support/subscriptionAndPerks.vue
+@@ -836,8 +836,12 @@ export default {
+         this.saveHero({ hero: this.hero, msg: 'Subscription Perks', reloadData: true });
+       }
+     },
+-    switchUser (id) {
+-      if (window.confirm('Switch to this user?')) {
++    async switchUser (id) {
++      if (await this.$bvModal.msgBoxConfirm('Switch to this user?', {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         this.$emit('changeUserIdentifier', id);
+       }
+     },
+diff --git a/website/client/src/components/admin/blocker/index.vue b/website/client/src/components/admin/blocker/index.vue
+index 30b0dd1..54eca6f 100644
+--- a/website/client/src/components/admin/blocker/index.vue
++++ b/website/client/src/components/admin/blocker/index.vue
+@@ -193,7 +193,11 @@ export default {
+       this.loadBlockers();
+     },
+     async deleteBlocker (blockerId) {
+-      if (!window.confirm('Are you sure you want to delete this blocker?')) {
++      if (!await this.$bvModal.msgBoxConfirm('Are you sure you want to delete this blocker?', {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+       await this.$store.dispatch('blockers:deleteBlocker', { blockerId });
+diff --git a/website/client/src/components/appFooter.vue b/website/client/src/components/appFooter.vue
+index 041d3c5..cf65a4d 100644
+--- a/website/client/src/components/appFooter.vue
++++ b/website/client/src/components/appFooter.vue
+@@ -875,7 +875,11 @@ export default {
+       });
+     },
+     async addMissedDay (numberOfDays) {
+-      if (!window.confirm(`Are you sure you want to reset the day by ${numberOfDays} day(s)?`)) return; // eslint-disable-line no-alert
++      if (!await this.$bvModal.msgBoxConfirm(`Are you sure you want to reset the day by ${numberOfDays} day(s)?`, {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+       const date = moment(this.user.lastCron).subtract(numberOfDays, 'days').toDate();
+       await axios.post('/api/v4/debug/set-cron', {
+         lastCron: date,
+diff --git a/website/client/src/components/challenges/closeChallengeModal.vue b/website/client/src/components/challenges/closeChallengeModal.vue
+index de6196a..856711a 100644
+--- a/website/client/src/components/challenges/closeChallengeModal.vue
++++ b/website/client/src/components/challenges/closeChallengeModal.vue
+@@ -452,7 +452,11 @@ export default {
+       this.$router.push('/challenges/myChallenges');
+     },
+     async deleteChallenge () {
+-      if (!window.confirm(this.$t('sureDelCha'))) return; // eslint-disable-line no-alert
++      if (!await this.$bvModal.msgBoxConfirm(this.$t('sureDelCha'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+       this.challenge = await this.$store.dispatch('challenges:deleteChallenge', {
+         challengeId: this.challengeId,
+         prize: this.prize,
+diff --git a/website/client/src/components/groups/group.vue b/website/client/src/components/groups/group.vue
+index f00db7d..a2d7e80 100644
+--- a/website/client/src/components/groups/group.vue
++++ b/website/client/src/components/groups/group.vue
+@@ -537,14 +537,22 @@ export default {
+       return this.user.notifications.some(n => n.type === 'NEW_CHAT_MESSAGE' && n.data.group.id === groupId);
+     },
+     async join () {
+-      if (this.group.cancelledPlan && !window.confirm(this.$t('aboutToJoinCancelledGroupPlan'))) { // eslint-disable-line no-alert
++      if (this.group.cancelledPlan && !await this.$bvModal.msgBoxConfirm(this.$t('aboutToJoinCancelledGroupPlan'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+       await this.$store.dispatch('guilds:join', { groupId: this.group._id, type: 'guild' });
+     },
+-    clickLeave () {
++    async clickLeave () {
+       // @TODO: Get challenges and ask to keep or remove
+-      if (!window.confirm('Are you sure you want to leave?')) return; // eslint-disable-line no-alert
++      if (!await this.$bvModal.msgBoxConfirm('Are you sure you want to leave?', {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+       const keep = true;
+       this.leave(keep);
+     },
+diff --git a/website/client/src/components/groups/groupFormModal.vue b/website/client/src/components/groups/groupFormModal.vue
+index 3e08ade..0b85a3c 100644
+--- a/website/client/src/components/groups/groupFormModal.vue
++++ b/website/client/src/components/groups/groupFormModal.vue
+@@ -543,7 +543,11 @@ export default {
+       }
+ 
+       // @TODO: Add proper notifications
+-      if (!this.workingGroup.id && !window.confirm(this.$t('confirmGuild'))) return; // eslint-disable-line no-alert
++      if (!this.workingGroup.id && !await this.$bvModal.msgBoxConfirm(this.$t('confirmGuild'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+ 
+       if (!this.workingGroup.privateGuild) {
+         this.workingGroup.privacy = 'public';
+diff --git a/website/client/src/components/groups/publicGuildItem.vue b/website/client/src/components/groups/publicGuildItem.vue
+index 2c3d824..5e06e69 100644
+--- a/website/client/src/components/groups/publicGuildItem.vue
++++ b/website/client/src/components/groups/publicGuildItem.vue
+@@ -261,7 +261,11 @@ export default {
+     },
+     async join () {
+       // @TODO: This needs to be in the notifications where users will now accept invites
+-      if (this.guild.cancelledPlan && !window.confirm(window.env.t('aboutToJoinCancelledGroupPlan'))) { // eslint-disable-line no-alert
++      if (this.guild.cancelledPlan && !await this.$bvModal.msgBoxConfirm(window.env.t('aboutToJoinCancelledGroupPlan'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+       await this.$store.dispatch('guilds:join', { groupId: this.guild._id, type: 'guild' });
+diff --git a/website/client/src/components/groups/questActions.mixin.js b/website/client/src/components/groups/questActions.mixin.js
+index aad5da1..a4fa897 100644
+--- a/website/client/src/components/groups/questActions.mixin.js
++++ b/website/client/src/components/groups/questActions.mixin.js
+@@ -19,10 +19,15 @@ export default {
+       for (const uuid in this.group.quest.members) {
+         if (this.group.quest.members[uuid]) count += 1;
+       }
+-      if (!window.confirm(this.$t('questConfirm', {
++      const confirmed = await this.$bvModal.msgBoxConfirm(this.$t('questConfirm', {
+         questmembers: count,
+         totalmembers: this.group.memberCount,
+-      }))) {
++      }), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      });
++      if (!confirmed) {
+         return false;
+       }
+       await this._questForceStart();
+@@ -43,7 +48,11 @@ export default {
+       }
+ 
+       if (this.onActiveQuest) {
+-        if (!window.confirm(this.$t('sureAbort'))) {
++        if (!await this.$bvModal.msgBoxConfirm(this.$t('sureAbort'), {
++          okTitle: this.$t('ok'),
++          cancelTitle: this.$t('cancel'),
++          centered: true,
++        })) {
+           return false;
+         }
+ 
+@@ -55,7 +64,11 @@ export default {
+         partyState.data.quest = quest;
+         this.$store.dispatch('party:getMembers', { forceLoad: true });
+       } else {
+-        if (!window.confirm(this.$t('sureCancel'))) {
++        if (!await this.$bvModal.msgBoxConfirm(this.$t('sureCancel'), {
++          okTitle: this.$t('ok'),
++          cancelTitle: this.$t('cancel'),
++          centered: true,
++        })) {
+           return false;
+         }
+ 
+diff --git a/website/client/src/components/groups/questSidebarSection.vue b/website/client/src/components/groups/questSidebarSection.vue
+index d784ed2..829a7cd 100644
+--- a/website/client/src/components/groups/questSidebarSection.vue
++++ b/website/client/src/components/groups/questSidebarSection.vue
+@@ -752,7 +752,11 @@ export default {
+       }
+     },
+     async questLeave () {
+-      if (!window.confirm(this.$t(this.group.quest.active ? 'sureLeave' : 'sureLeaveInactive'))) {
++      if (!await this.$bvModal.msgBoxConfirm(this.$t(this.group.quest.active ? 'sureLeave' : 'sureLeaveInactive'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+ 
+diff --git a/website/client/src/components/header/notifications/groupTaskApproval.vue b/website/client/src/components/header/notifications/groupTaskApproval.vue
+index 127f233..0dfa8ca 100644
+--- a/website/client/src/components/header/notifications/groupTaskApproval.vue
++++ b/website/client/src/components/header/notifications/groupTaskApproval.vue
+@@ -80,7 +80,11 @@ export default {
+         return;
+       }
+ 
+-      if (!window.confirm(this.$t('confirmNeedsWork'))) return; // eslint-disable-line no-alert
++      if (!await this.$bvModal.msgBoxConfirm(this.$t('confirmNeedsWork'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+ 
+       await this.$store.dispatch('tasks:needsWork', {
+         taskId: this.notification.data.groupTaskId,
+diff --git a/website/client/src/components/header/notifications/guildInvitation.vue b/website/client/src/components/header/notifications/guildInvitation.vue
+index ef3366e..4f5ee78 100644
+--- a/website/client/src/components/header/notifications/guildInvitation.vue
++++ b/website/client/src/components/header/notifications/guildInvitation.vue
+@@ -60,7 +60,11 @@ export default {
+     async accept () {
+       const group = this.notification.data;
+ 
+-      if (group.cancelledPlan && !window.confirm(this.$t('aboutToJoinCancelledGroupPlan'))) { // eslint-disable-line no-alert
++      if (group.cancelledPlan && !await this.$bvModal.msgBoxConfirm(this.$t('aboutToJoinCancelledGroupPlan'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+ 
+diff --git a/website/client/src/components/header/notifications/partyInvitation.vue b/website/client/src/components/header/notifications/partyInvitation.vue
+index c628072..239d5a9 100644
+--- a/website/client/src/components/header/notifications/partyInvitation.vue
++++ b/website/client/src/components/header/notifications/partyInvitation.vue
+@@ -75,7 +75,11 @@ export default {
+     async accept () {
+       const group = this.notification.data;
+ 
+-      if (group.cancelledPlan && !window.confirm(this.$t('aboutToJoinCancelledGroupPlan'))) { // eslint-disable-line no-alert
++      if (group.cancelledPlan && !await this.$bvModal.msgBoxConfirm(this.$t('aboutToJoinCancelledGroupPlan'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+ 
+diff --git a/website/client/src/components/messages/messageCard.vue b/website/client/src/components/messages/messageCard.vue
+index 3982be6..98e66c5 100644
+--- a/website/client/src/components/messages/messageCard.vue
++++ b/website/client/src/components/messages/messageCard.vue
+@@ -526,7 +526,11 @@ export default {
+     },
+     async remove () {
+       // eslint-disable-next-line no-alert
+-      if (!window.confirm(this.$t('areYouSureDeleteMessage'))) {
++      if (!await this.$bvModal.msgBoxConfirm(this.$t('areYouSureDeleteMessage'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+ 
+diff --git a/website/client/src/components/shops/market/keysToKennel.vue b/website/client/src/components/shops/market/keysToKennel.vue
+index 88001ce..1f8382e 100644
+--- a/website/client/src/components/shops/market/keysToKennel.vue
++++ b/website/client/src/components/shops/market/keysToKennel.vue
+@@ -63,8 +63,12 @@ export default {
+         locked: false,
+         purchaseType: 'keys',
+         pinType: 'keys',
+-        buy: () => {
+-          if (!window.confirm(this.$t('releasePetsConfirm'))) return; // eslint-disable-line no-alert
++        buy: async () => {
++          if (!await this.$bvModal.msgBoxConfirm(this.$t('releasePetsConfirm'), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) return;
+           try {
+             this.$store.dispatch('shops:releasePets', { user: this.user });
+             this.text(this.$t('releasePetsSuccess'));
+@@ -83,8 +87,12 @@ export default {
+         locked: false,
+         purchaseType: 'keys',
+         pinType: 'keys',
+-        buy: () => {
+-          if (!window.confirm(this.$t('releaseMountsConfirm'))) return; // eslint-disable-line no-alert
++        buy: async () => {
++          if (!await this.$bvModal.msgBoxConfirm(this.$t('releaseMountsConfirm'), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) return;
+           try {
+             this.$store.dispatch('shops:releaseMounts', { user: this.user });
+             this.text(this.$t('releaseMountsSuccess'));
+@@ -103,8 +111,12 @@ export default {
+         locked: false,
+         purchaseType: 'keys',
+         pinType: 'keys',
+-        buy: () => {
+-          if (!window.confirm(this.$t('releaseBothConfirm'))) return; // eslint-disable-line no-alert
++        buy: async () => {
++          if (!await this.$bvModal.msgBoxConfirm(this.$t('releaseBothConfirm'), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) return;
+           try {
+             this.$store.dispatch('shops:releaseBoth', { user: this.user });
+             this.text(this.$t('releaseBothSuccess'));
+diff --git a/website/client/src/components/tasks/clearCompletedTodos.vue b/website/client/src/components/tasks/clearCompletedTodos.vue
+index fbb84d2..6024700 100644
+--- a/website/client/src/components/tasks/clearCompletedTodos.vue
++++ b/website/client/src/components/tasks/clearCompletedTodos.vue
+@@ -32,8 +32,12 @@
+ <script>
+ export default {
+   methods: {
+-    clearTodos () {
+-      if (!window.confirm(this.$t('clearCompletedConfirm'))) return; // eslint-disable-line no-alert
++    async clearTodos () {
++      if (!await this.$bvModal.msgBoxConfirm(this.$t('clearCompletedConfirm'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) return;
+       this.$store.dispatch('tasks:clearCompletedTodos');
+     },
+   },
+diff --git a/website/client/src/mixins/avatarEditUtilities.js b/website/client/src/mixins/avatarEditUtilities.js
+index e595166..22dc8b9 100644
+--- a/website/client/src/mixins/avatarEditUtilities.js
++++ b/website/client/src/mixins/avatarEditUtilities.js
+@@ -147,9 +147,17 @@ export const avatarEditorUtilities = { // eslint-disable-line import/prefer-defa
+ 
+       if (loginIncentives.indexOf(path) === -1) {
+         if (fullSet) {
+-          if (window.confirm(this.$t('purchaseFor', { cost: cost * 4 })) !== true) return false; // eslint-disable-line no-alert
++          if ((await this.$bvModal.msgBoxConfirm(this.$t('purchaseFor', { cost: cost * 4 }), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) !== true) return false;
+         } else if (!get(this.user, `purchased.${path}`)) {
+-          if (window.confirm(this.$t('purchaseFor', { cost: cost * 4 })) !== true) return false; // eslint-disable-line no-alert
++          if ((await this.$bvModal.msgBoxConfirm(this.$t('purchaseFor', { cost: cost * 4 }), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) !== true) return false;
+         }
+       }
+ 
+diff --git a/website/client/src/pages/settings/components/inlineSettingMixin.js b/website/client/src/pages/settings/components/inlineSettingMixin.js
+index 4fc9ae5..a1b5fef 100644
+--- a/website/client/src/pages/settings/components/inlineSettingMixin.js
++++ b/website/client/src/pages/settings/components/inlineSettingMixin.js
+@@ -29,10 +29,14 @@ export const InlineSettingMixin = {
+     };
+   },
+   methods: {
+-    openModal () {
++    async openModal () {
+       if (this.mixinData.inlineSettingMixin.sharedState.inlineSettingAlreadyOpen) {
+         if (this.mixinData.inlineSettingMixin.sharedState.inlineSettingUnsavedValues) {
+-          if (window.confirm(this.$t('confirmCancelChanges'))) {
++          if (await this.$bvModal.msgBoxConfirm(this.$t('confirmCancelChanges'), {
++            okTitle: this.$t('ok'),
++            cancelTitle: this.$t('cancel'),
++            centered: true,
++          })) {
+             this._hidePrevious();
+             this._openIt();
+           } else {
+@@ -60,8 +64,12 @@ export const InlineSettingMixin = {
+     /**
+      * This is just for the cancel buttons - so that they also ask if there are unchanged values
+      */
+-    requestCloseModal () {
+-      if (this.mixinData.inlineSettingMixin.sharedState.inlineSettingUnsavedValues && !window.confirm(this.$t('confirmCancelChanges'))) {
++    async requestCloseModal () {
++      if (this.mixinData.inlineSettingMixin.sharedState.inlineSettingUnsavedValues && !await this.$bvModal.msgBoxConfirm(this.$t('confirmCancelChanges'), {
++        okTitle: this.$t('ok'),
++        cancelTitle: this.$t('cancel'),
++        centered: true,
++      })) {
+         return;
+       }
+ 
+-- 
+2.53.0
+

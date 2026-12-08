@@ -107,6 +107,11 @@ else fail "(f) global git config changed:"; diff "$work/gitconfig-before" "$work
 st=$(git -C "$x" status --porcelain --ignore-submodules=dirty)
 if [ -z "$st" ]; then pass "(g) clone has no changes outside upstream/"; else fail "(g) clone changed:"; echo "$st"; fi
 
+# (h) no window.confirm()/confirm() left in the client (the page runtime's confirm() always returns false). The two
+# `@click="confirm()"` template handlers call a component method of that name, not window.confirm.
+left=$(cd "$u" && grep -rnE 'window\.confirm\(|[^.a-zA-Z_$]confirm\(' website/client/src | grep -v '@click="confirm()"' || true)
+if [ -z "$left" ]; then pass "(h) no window.confirm() in website/client/src"; else fail "(h) confirm() still used in website/client/src:"; echo "$left"; fi
+
 echo "shipped sizes: node_modules $(du -sh "$nm_dir" 2>/dev/null | cut -f1), transpiled-babel $(du -sh "$u/website/transpiled-babel" 2>/dev/null | cut -f1), common/transpiled-babel $(du -sh "$u/website/common/transpiled-babel" 2>/dev/null | cut -f1), i18n_cache $(du -sh "$u/i18n_cache" 2>/dev/null | cut -f1), client/dist $(du -sh "$u/website/client/dist" 2>/dev/null | cut -f1)"
 
 if [ $fails = 0 ]; then echo "test-build: PASS"; else echo "test-build: FAIL ($fails)"; exit 1; fi
