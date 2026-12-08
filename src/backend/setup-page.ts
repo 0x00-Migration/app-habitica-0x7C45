@@ -54,18 +54,21 @@ function send(res: ServerResponse, status: number, type: string, body: string) {
   res.end(body);
 }
 
-// onRecovered runs once the "ok" answer has been sent (default: exit so the runtime starts the backend again, this
-// time with Habitica).
+// After a successful retry: the "ok" answer is sent, the setup server stops listening and closes its connections,
+// and only once it has fully closed (so the port, or the runtime's unix socket, is free again) onRecovered runs with
+// the working URI, to start Habitica in this same process on the same port.
 export function serveSetup(
   result: ProbeResult,
   onRetry: (uri?: string) => Promise<ProbeResult>,
-  onRecovered: () => void = () => process.exit(0),
+  onRecovered: (uri: string) => void | Promise<void>,
 ): void {
   let current = result;
   let busy = false;
+  let recovering = false;
   const server = createServer(async (req, res) => {
     const path = new URL(req.url ?? '/', 'http://local').pathname;
     if (req.method === 'POST' && path === '/__setup/retry') {
+      if (recovering) return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
       if (busy) return send(res, 409, 'application/json', JSON.stringify({ ok: false, detail: 'retry in progress' }));
       busy = true;
       try {
@@ -80,7 +83,18 @@ export function serveSetup(
           ? { ok: true }
           : { ok: false, reason: current.reason, reasonZh: REASONS[current.reason].zh, reasonEn: REASONS[current.reason].en,
             detail: redact(current.detail) };
-        if (current.ok) res.on('finish', () => setTimeout(onRecovered, 50));
+        if (current.ok) {
+          recovering = true;
+          const { uri: working } = current;
+          res.setHeader('connection', 'close');
+          res.on('finish', () => setTimeout(() => {
+            server.close(() => {
+              console.log('[habitica] MongoDB ready; setup page closed, starting Habitica');
+              void onRecovered(working);
+            });
+            server.closeAllConnections?.(); // keep-alive connections from the page would hold the close forever
+          }, 50));
+        }
         send(res, 200, 'application/json', JSON.stringify(answer));
       } catch (e) {
         send(res, 400, 'application/json', JSON.stringify({ ok: false, detail: e instanceof Error ? e.message : String(e) }));

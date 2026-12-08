@@ -22,7 +22,7 @@ describe('setup page', () => {
     expect(redact('mongodb://u:p@h:1/x and mongodb+srv://a@b/c')).toBe('mongodb://***@h:1/x and mongodb+srv://***@b/c');
   });
 
-  test('serves the page on every GET and recovers after a successful retry', async () => {
+  test('serves the page on every GET; after a successful retry it frees the port, then hands over', async () => {
     const srv = createServer();
     await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
     const port = (srv.address() as { port: number }).port;
@@ -31,9 +31,9 @@ describe('setup page', () => {
 
     const seen: (string | undefined)[] = [];
     let answer: ProbeResult = { ok: false, reason: 'unreachable', detail: 'nope' };
-    let recovered!: () => void;
-    const recoveredP = new Promise<void>(r => { recovered = r; });
-    serveSetup(answer, async uri => { seen.push(uri); return answer; }, () => recovered());
+    let recovered!: (uri: string) => void;
+    const recoveredP = new Promise<string>(r => { recovered = r; });
+    serveSetup(answer, async uri => { seen.push(uri); return answer; }, uri => recovered(uri));
     await Bun.sleep(100);
     const base = `http://127.0.0.1:${port}`;
 
@@ -48,7 +48,11 @@ describe('setup page', () => {
     answer = { ok: true, uri: 'mongodb://h/habitica' };
     const ok = await (await fetch(`${base}/__setup/retry`, { method: 'POST', body: JSON.stringify({ uri: ' mongodb://h ' }) })).json();
     expect(ok).toEqual({ ok: true });
-    await recoveredP;
+    // onRecovered gets the working URI only after the setup server has let go of the port
+    expect(await recoveredP).toBe('mongodb://h/habitica');
     expect(seen).toEqual([undefined, 'mongodb://h']);
+    const again = createServer();
+    await new Promise<void>((resolve, reject) => { again.once('error', reject); again.listen(port, '127.0.0.1', resolve); });
+    await new Promise(r => again.close(r));
   });
 });

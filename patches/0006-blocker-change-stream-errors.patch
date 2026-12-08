@@ -1,0 +1,112 @@
+From c5d7dd957108bdffd23b0744f8f25d1b6d0786c0 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 11:17:29 +0800
+Subject: [PATCH] Blocker change streams: log errors and reopen instead of
+ throwing
+
+watchBlockers() forwarded change-stream errors to an EventEmitter that no caller
+listens to for 'error' (middlewares/blocker.js, models/user/schema.js). Every
+MongoDB stop, step-down or client close (including the server's own SIGTERM
+shutdown) therefore raised an uncaught exception, which ends a Node process.
+Log the error instead and reopen the stream (re-running the initial query) when
+the connection is back; after a deliberate disconnect nothing is reopened.
+---
+ website/server/models/blocker.js | 53 +++++++++++++++++++++++++++-----
+ 1 file changed, 45 insertions(+), 8 deletions(-)
+
+diff --git a/website/server/models/blocker.js b/website/server/models/blocker.js
+index 51f1c13..6b8a872 100644
+--- a/website/server/models/blocker.js
++++ b/website/server/models/blocker.js
+@@ -3,6 +3,7 @@
+ import mongoose from 'mongoose';
+ import EventEmitter from 'events';
+ import baseModel from '../libs/baseModel';
++import logger from '../libs/logger';
+ 
+ export const blockTypes = [
+   'ipaddress',
+@@ -57,10 +58,29 @@ schema.statics.watchBlockers = function watchBlockers (query, options) {
+       matchQuery.$match['fullDocument.area'] = query.area;
+     }
+   }
+-  process.nextTick(() => {
+-    this.watch([matchQuery], {
+-      fullDocument: 'updateLookup',
+-    })
++  // Change streams end with an error whenever MongoDB stops, steps down or the client is
++  // closed (shutdown). Nobody listens for 'error' on the returned emitter, so forwarding it
++  // there threw an uncaught exception. Log it instead and open the stream again (with the
++  // initial query, to catch up) once the connection is back; after a deliberate disconnect
++  // the connection never comes back and nothing is reopened.
++  const model = this;
++  const RETRY_MS = 5000;
++  let retryTimer = null;
++  const emitError = error => {
++    if (emitter.listenerCount('error') > 0) emitter.emit('error', error);
++  };
++  const open = () => {
++    retryTimer = null;
++    let stream;
++    try {
++      stream = model.watch([matchQuery], {
++        fullDocument: 'updateLookup',
++      });
++    } catch (error) {
++      reopenLater(error); // eslint-disable-line no-use-before-define
++      return;
++    }
++    stream
+       .on('change', change => {
+         if (!change.fullDocument) {
+           return; // Ignore changes that don't have a fullDocument
+@@ -78,14 +98,15 @@ schema.statics.watchBlockers = function watchBlockers (query, options) {
+         }
+       })
+       .on('error', error => {
+-        emitter.emit('error', error);
++        Promise.resolve().then(() => stream.close()).catch(() => {});
++        reopenLater(error); // eslint-disable-line no-use-before-define
+       });
+     if (options.initial) {
+       const initialQuery = {
+         disabled: false,
+         ...query,
+       };
+-      this.find(initialQuery).then(docs => {
++      model.find(initialQuery).then(docs => {
+         for (const doc of docs) {
+           emitter.emit('change', {
+             operation: 'add',
+@@ -93,10 +114,26 @@ schema.statics.watchBlockers = function watchBlockers (query, options) {
+           });
+         }
+       }).catch(error => {
+-        emitter.emit('error', error);
++        logger.info(`Blocker list not loaded: ${error.message}`);
++        emitError(error);
+       });
+     }
+-  });
++  };
++  function reopenLater (error) {
++    if (retryTimer) return;
++    emitError(error);
++    const connection = model.db;
++    if (connection.readyState === 1) { // still connected: a transient error
++      logger.info(`Blocker change stream ended (${error.message}); reopening in ${RETRY_MS / 1000} s`);
++      retryTimer = setTimeout(open, RETRY_MS);
++      if (retryTimer.unref) retryTimer.unref();
++    } else { // disconnected or closing: reopen when (if) the connection comes back
++      logger.info(`Blocker change stream ended (${error.message}); reopening when MongoDB reconnects`);
++      retryTimer = true;
++      connection.once('connected', open);
++    }
++  }
++  process.nextTick(open);
+   return emitter;
+ };
+ 
+-- 
+2.53.0
+

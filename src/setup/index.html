@@ -83,14 +83,14 @@
   const status = document.getElementById('status');
   const say = (zh, en) => { status.textContent = zh + ' / ' + en; };
 
-  // After a successful retry the backend restarts with Habitica: wait until Habitica answers, then reload.
+  // After a successful retry this backend hands its port to Habitica: wait until Habitica answers, then reload.
   async function waitForHabitica() {
     for (let i = 0; i < 120; i += 1) {
       await new Promise(r => setTimeout(r, 500));
       try {
         const r = await fetch('/api/v4/status', { cache: 'no-store' });
         if ((r.headers.get('content-type') || '').includes('json')) { location.reload(); return; }
-      } catch (e) { /* backend restarting */ }
+      } catch (e) { /* Habitica still starting */ }
     }
     say('Habitica 启动时间过长，请稍后手动重新打开窗口。', 'Habitica is taking long to start; reopen the window later.');
     button.disabled = false;
