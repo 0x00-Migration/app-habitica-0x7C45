@@ -1,0 +1,48 @@
+From 1a04120c4c699cb0b8f3310695081de350d3ed92 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 13:44:32 +0800
+Subject: [PATCH 19/21] Log out: end the server session with a request, then go
+ to / or /login
+
+Logging out navigated to /logout-server, which ends the server session
+and redirects to / (or /login). The Dopame OS page runtime follows the
+redirect of a page navigation but keeps the requested URL, so the client
+router saw /logout-server and showed "page not found" after every log out.
+The client now requests /logout-server (same session cookie, same effect
+on the server) and then loads / or /login itself, which is where the
+redirect leads in a browser too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/store/actions/auth.js | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/website/client/src/store/actions/auth.js b/website/client/src/store/actions/auth.js
+index 46b9195..da358d3 100644
+--- a/website/client/src/store/actions/auth.js
++++ b/website/client/src/store/actions/auth.js
+@@ -122,11 +122,18 @@ export async function appleAuth (store, params) {
+   return { id: user.id };
+ }
+ 
+-export function logout (store, options = {}) {
++export async function logout (store, options = {}) {
+   localStorage.clear();
+   sessionStorage.clear();
+-  const query = options.redirectToLogin === true ? '?redirectToLogin=true' : '';
+-  window.location.href = `/logout-server${query}`;
++  // /logout-server ends the server session and redirects to / (or /login). The Dopame OS page runtime follows a
++  // redirect of a page navigation but keeps the URL it was asked for, so the client router showed "page not found"
++  // for /logout-server. The session is ended with a request instead, then the page goes where the redirect would.
++  try {
++    await fetch('/logout-server', { credentials: 'same-origin' });
++  } catch (e) {
++    // offline: the local credentials are gone already, which is what logs the client out
++  }
++  window.location.href = options.redirectToLogin === true ? '/login' : '/';
+ }
+ 
+ export function setNewToken (store, params) {
+-- 
+2.53.0
+

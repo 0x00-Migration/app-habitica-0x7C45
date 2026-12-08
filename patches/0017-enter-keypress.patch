@@ -1,0 +1,87 @@
+From 50580bca81964bb2c211860003449b1116e087a7 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 13:44:00 +0800
+Subject: [PATCH 17/21] Page runtime: dispatch keypress for the Enter key
+
+The Dopame OS page runtime sends keydown, input and keyup for Enter but no
+keypress (other keys get one). The client reacts to Enter with
+@keypress.enter in 38 places: adding a task with Enter in the quick-add
+box, the task modal title, checklist and tag inputs, column filters,
+keyboard activation of task controls, chat autocomplete. None of them
+worked. Only in that runtime (user agent "acde/<version>"), a keypress is
+dispatched for Enter after the keydown handlers, as browsers do: not when
+the keydown was cancelled or during IME composition, and cancelling the
+keypress cancels the keydown.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/libs/pageRuntime.js | 36 ++++++++++++++++++++++++++
+ website/client/src/main.js             |  2 ++
+ 2 files changed, 38 insertions(+)
+ create mode 100644 website/client/src/libs/pageRuntime.js
+
+diff --git a/website/client/src/libs/pageRuntime.js b/website/client/src/libs/pageRuntime.js
+new file mode 100644
+index 0000000..e4f5f12
+--- /dev/null
++++ b/website/client/src/libs/pageRuntime.js
+@@ -0,0 +1,36 @@
++// Small fixes for the Dopame OS page runtime (its user agent ends in "acde/<version>"), where a few browser behaviours
++// the client relies on are missing. Each one is installed only there: in a browser they would duplicate what the
++// browser does itself.
++
++export function isPageRuntime () {
++  return typeof navigator !== 'undefined' && /\bacde\//.test(navigator.userAgent);
++}
++
++// The runtime dispatches keydown, input and keyup for the Enter key but no keypress (other keys do get one). The client
++// handles Enter with @keypress.enter in many places (quick add, task modal, checklists, chat autocomplete, ...), so
++// those did nothing. A keypress is dispatched for Enter after the keydown handlers ran, as browsers do: not when a
++// keydown handler cancelled the key or during an IME composition; a cancelled keypress cancels the keydown, so the
++// Enter is not typed or acted on either.
++export function installEnterKeypress (target = window) {
++  target.addEventListener('keydown', event => {
++    if (event.key !== 'Enter' || !event.isTrusted || event.defaultPrevented) return;
++    if (event.isComposing || event.keyCode === 229) return;
++    const keypress = new KeyboardEvent('keypress', {
++      key: 'Enter',
++      code: event.code,
++      keyCode: 13,
++      charCode: 13,
++      which: 13,
++      location: event.location,
++      repeat: event.repeat,
++      shiftKey: event.shiftKey,
++      ctrlKey: event.ctrlKey,
++      altKey: event.altKey,
++      metaKey: event.metaKey,
++      bubbles: true,
++      cancelable: true,
++      composed: true,
++    });
++    if (!event.target.dispatchEvent(keypress)) event.preventDefault();
++  });
++}
+diff --git a/website/client/src/main.js b/website/client/src/main.js
+index 480be4a..3020227 100644
+--- a/website/client/src/main.js
++++ b/website/client/src/main.js
+@@ -15,6 +15,7 @@ import getStore from './store';
+ import StoreModule from './libs/store';
+ import './filters/registerGlobals';
+ import i18n from './libs/i18n';
++import { isPageRuntime, installEnterKeypress } from './libs/pageRuntime';
+ 
+ const IS_PRODUCTION = import.meta.env.NODE_ENV === 'production'; // eslint-disable-line no-process-env
+ 
+@@ -39,6 +40,7 @@ Vue.use(NavbarPlugin);
+ Vue.use(CollapsePlugin);
+ 
+ setUpLogging();
++if (isPageRuntime()) installEnterKeypress();
+ const store = getStore();
+ 
+ if (import.meta.env.TIME_TRAVEL_ENABLED === 'true') {
+-- 
+2.53.0
+

@@ -1,0 +1,36 @@
+From a99b2e2b9b4803e98c55800b5ca0e36f3cbcf851 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 14:11:19 +0800
+Subject: [PATCH 20/21] Avatar setup: keep flags.welcomed after the concurrent
+ user sync
+
+Finishing the first-visit avatar setup creates the starter tasks, which makes the
+response interceptor start a full user sync; when that answers after flags.welcomed
+is set, the store gets the old value back and the dialog reopens with no Finish
+button. Reload the user once the flag is saved.
+---
+ website/client/src/components/creatorIntro.vue | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/website/client/src/components/creatorIntro.vue b/website/client/src/components/creatorIntro.vue
+index 78dd656..bbe02a0 100644
+--- a/website/client/src/components/creatorIntro.vue
++++ b/website/client/src/components/creatorIntro.vue
+@@ -1142,9 +1142,13 @@ export default {
+ 
+       // NOTE: it's important this flag is set AFTER the onboarding default tasks
+       // have been created or it'll break the onboarding guide achievement for creating a task
++      // Creating the tasks bumps the user version, so the response interceptor in app.vue started a full user sync
++      // (GET /api/v4/user) before this flag is saved. When that sync answers after this line, it puts the old
++      // `flags.welcomed: false` back in the store and the next check of the user opens this dialog again, at its
++      // last page with no Finish button. Load the user again once the flag is saved, so the store ends up with it.
+       this.$store.dispatch('user:set', {
+         'flags.welcomed': true,
+-      });
++      }).then(() => this.$store.dispatch('user:fetch', { forceLoad: true }));
+ 
+       // @TODO: This is a timeout to ensure dom is loaded
+       window.setTimeout(() => {
+-- 
+2.53.0
+

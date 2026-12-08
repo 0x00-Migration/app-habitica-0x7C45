@@ -1,0 +1,45 @@
+From fab44f650db339e5ba154953776fcebb9ee3a8fc Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 13:43:20 +0800
+Subject: [PATCH 15/21] Modals: fixed wrapper so the page runtime draws them
+
+bootstrap-vue puts each modal and its backdrop (both position: fixed) in
+a 0x0 wrapper div with an inline "position: absolute; z-index: 1040".
+The Dopame OS page runtime does not draw fixed descendants of a 0x0
+absolute or relative box: every b-modal (avatar setup, task editor, party
+creation, the confirm boxes of patch 0005, ...) was open, in the DOM and
+taking clicks, but invisible, so the page looked frozen. With the wrapper
+position: fixed at the top left it is drawn; the stacking is unchanged
+(the wrapper stays positioned with its z-index) and browsers lay it out
+the same, since fixed children are placed against the viewport anyway.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/assets/scss/modal.scss | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/website/client/src/assets/scss/modal.scss b/website/client/src/assets/scss/modal.scss
+index 375b429..8a9fbfc 100644
+--- a/website/client/src/assets/scss/modal.scss
++++ b/website/client/src/assets/scss/modal.scss
+@@ -5,6 +5,17 @@
+   padding-left: 0px !important;
+ }
+ 
++// bootstrap-vue wraps every modal and its backdrop in a 0x0 <div id="..___BV_modal_outer_"> positioned absolute
++// with z-index 1040 (inline style). The Dopame OS page runtime does not draw the position: fixed modal and backdrop
++// inside a 0x0 absolute (or relative) box: the modal stays invisible although it is open and takes the clicks. A fixed
++// wrapper at the top left keeps the same stacking (it is still positioned, with the same z-index) and lays out the
++// same in browsers, where fixed children ignore the wrapper's box anyway.
++[id$='___BV_modal_outer_'] {
++  position: fixed !important;
++  top: 0;
++  left: 0;
++}
++
+ .modal-content {
+   border-radius: 8px;
+ }
+-- 
+2.53.0
+

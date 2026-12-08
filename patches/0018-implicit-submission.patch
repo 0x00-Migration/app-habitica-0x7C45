@@ -1,0 +1,86 @@
+From 1de4dc63cdf7bf99cac53fef8ad7ef59a6c3897c Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 13:45:24 +0800
+Subject: [PATCH 18/21] Page runtime: no implicit form submission where
+ browsers have none
+
+In the Dopame OS page runtime, Enter in a text field submits its form
+also when the HTML standard says it must not: when the form's default
+submit button is disabled, and when the form has no submit button and
+more than one text-like field. The task modal is such a form, so Enter
+in "New checklist item" (or in the tag search) saved and closed the task
+instead of adding the item. Only in that runtime, Enter is cancelled in
+those two cases before the runtime submits; everything else (handlers,
+keyup, submit buttons) is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/libs/pageRuntimeForms.js | 36 +++++++++++++++++++++
+ website/client/src/main.js                  |  4 +++
+ 2 files changed, 40 insertions(+)
+ create mode 100644 website/client/src/libs/pageRuntimeForms.js
+
+diff --git a/website/client/src/libs/pageRuntimeForms.js b/website/client/src/libs/pageRuntimeForms.js
+new file mode 100644
+index 0000000..1323257
+--- /dev/null
++++ b/website/client/src/libs/pageRuntimeForms.js
+@@ -0,0 +1,36 @@
++import { isPageRuntime } from './pageRuntime';
++
++// Fields whose Enter submits their form ("implicit submission" in the HTML standard).
++const BLOCKS_IMPLICIT_SUBMISSION = new Set([
++  'text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number',
++]);
++
++function blocksImplicitSubmission (element) {
++  return element instanceof HTMLInputElement && BLOCKS_IMPLICIT_SUBMISSION.has(element.type);
++}
++
++function isSubmitButton (element) {
++  return (element instanceof HTMLButtonElement || element instanceof HTMLInputElement)
++    && ['submit', 'image'].includes(element.type);
++}
++
++// In the Dopame OS page runtime, Enter in a text field submits the form even where browsers do not: a form whose
++// default (first) submit button is disabled, and a form without a submit button that has more than one such field.
++// The task modal is such a form, so Enter in "New checklist item" saved and closed the modal instead of adding the
++// item. Only in that runtime, Enter is cancelled in those two cases, before the runtime submits. Install it after the
++// Enter keypress of ./pageRuntime, so a keypress handler that cancels Enter is seen here.
++export function installImplicitSubmissionRules (target = window) {
++  if (!isPageRuntime()) return;
++  target.addEventListener('keydown', event => {
++    if (event.key !== 'Enter' || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
++    const field = event.target;
++    if (!blocksImplicitSubmission(field) || !field.form) return;
++    const elements = [...field.form.elements];
++    const defaultButton = elements.find(isSubmitButton);
++    if (defaultButton) {
++      if (defaultButton.disabled) event.preventDefault();
++      return;
++    }
++    if (elements.filter(blocksImplicitSubmission).length > 1) event.preventDefault();
++  });
++}
+diff --git a/website/client/src/main.js b/website/client/src/main.js
+index 3020227..03b5b29 100644
+--- a/website/client/src/main.js
++++ b/website/client/src/main.js
+@@ -9,6 +9,7 @@ import {
+   CollapsePlugin,
+ } from 'bootstrap-vue';
+ import AppComponent from './app';
++import { installImplicitSubmissionRules } from './libs/pageRuntimeForms';
+ import { setUpLogging } from '@/libs/logging';
+ import router from './router/index';
+ import getStore from './store';
+@@ -69,3 +70,6 @@ export default vueInstance;
+ window.externalLink = url => {
+   vueInstance.$root.$emit('habitica:external-link', url);
+ };
++
++// After the Enter keypress above (installEnterKeypress), which it relies on.
++installImplicitSubmissionRules();
+-- 
+2.53.0
+

@@ -1,0 +1,47 @@
+From d1cb9a99a444433a0f3d911862fd8e92123c22e3 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Tue, 8 Dec 2026 13:43:31 +0800
+Subject: [PATCH 16/21] Guide tours: show the intro.js tooltip in the page
+ runtime
+
+intro.js keeps its tooltip reference layer at visibility: hidden and the
+tooltip inside it at visibility: visible. The Dopame OS page runtime does
+not draw a visible element inside a hidden one, so the first visit of a
+page with a tour (the new party page, for example) showed only the dark
+overlay: the tooltip and its "Let's Go!" button were invisible and the
+overlay took every click (exitOnOverlayClick is false). The reference
+layer is now visible but lets clicks through (pointer-events: none), as a
+hidden layer does; the tooltip takes them. Browsers draw it the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/pages/user-main.vue | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/website/client/src/pages/user-main.vue b/website/client/src/pages/user-main.vue
+index 06fd43e..74e9998 100644
+--- a/website/client/src/pages/user-main.vue
++++ b/website/client/src/pages/user-main.vue
+@@ -100,6 +100,19 @@
+   @import '~/intro.js/minified/introjs.min.css';
+   @import '~/axios-progress-bar/dist/nprogress.css';
+ 
++  // intro.js (the guide tours) hides its reference layer with visibility: hidden and shows the tooltip inside it
++  // with visibility: visible. The Dopame OS page runtime does not draw a visible child of a hidden parent, so the
++  // tooltip and its button stayed invisible while the tour overlay covered the page (no way out but Escape). The layer
++  // is shown instead; it lets clicks through, as a hidden layer does, and only the tooltip takes them.
++  .introjs-tooltipReferenceLayer {
++    visibility: visible;
++    pointer-events: none;
++  }
++
++  .introjs-tooltipReferenceLayer .introjs-tooltip {
++    pointer-events: auto;
++  }
++
+   .modal-backdrop {
+     opacity: .9 !important;
+     background-color: $purple-100 !important;
+-- 
+2.53.0
+
