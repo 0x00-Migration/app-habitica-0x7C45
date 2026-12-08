@@ -1,17 +1,53 @@
 // Thin backend: finds MongoDB, prepares the data directory and the environment, then runs upstream Habitica's own
 // (Babel-built) server from the shipped upstream/ directory. Without a usable MongoDB it serves a setup page instead.
 import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { habiticaEnv } from './backend/env';
 import { findMongo, retryMongo } from './backend/mongo';
 import { dataDir, upstreamRoot } from './backend/paths';
 import { redact, serveSetup } from './backend/setup-page';
+import { closeServer, isClosedClientError, makeShutdown, type ClosableServer } from './backend/shutdown';
 import { loadSecrets, loadSettings, type Secrets } from './backend/state';
 
+// Requests in flight get this long to finish on shutdown; the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime
+// sends SIGKILL 3 s after SIGTERM).
+const DRAIN_MS = 2000;
+const SHUTDOWN_LIMIT_MS = 2700;
+
+// What serves now: the setup page, then Habitica. Replaced as the backend moves from one to the other.
+let stopCurrent: () => Promise<void> = async () => {};
+
+const shutdown = makeShutdown({ stop: () => stopCurrent(), limitMs: SHUTDOWN_LIMIT_MS });
+
+function onUnhandledRejection(reason: unknown) {
+  // Closing MongoDB rejects the queries still running (ones upstream starts at load time and does not await): expected
+  // once the shutdown has begun.
+  if (shutdown.started && isClosedClientError(reason)) {
+    console.log(`[habitica] shutdown: a MongoDB query was cut off (${(reason as Error).message})`);
+    return;
+  }
+  console.error('[habitica] unhandled rejection:', reason);
+}
+
 // Log, never exit: a crash loop would make the runtime stop restarting the backend (4 crashes a minute).
-process.on('unhandledRejection', reason => console.error('[habitica] unhandled rejection:', reason));
+process.on('unhandledRejection', onUnhandledRejection);
 process.on('uncaughtException', error => console.error('[habitica] uncaught exception:', error));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+// The listeners upstream modules add to process for `event` while `load` runs are removed again: see startHabitica.
+async function withoutNewListeners<T>(event: 'SIGTERM' | 'unhandledRejection', load: () => Promise<T>): Promise<T> {
+  const before = new Set(process.listeners(event));
+  try {
+    return await load();
+  } finally {
+    for (const listener of process.listeners(event)) {
+      if (!before.has(listener)) process.removeListener(event, listener as (...args: unknown[]) => void);
+    }
+  }
+}
 
 export function ensureDirs(dir: string): void {
   mkdirSync(join(dir, 'content_cache'), { recursive: true });
@@ -29,16 +65,45 @@ async function startHabitica(dir: string, secrets: Secrets, uri: string) {
   console.log(`[habitica] MongoDB at ${redact(uri)}`);
   Object.assign(process.env, habiticaEnv(secrets, uri, dir));
   const built = join(upstreamRoot(), 'website', 'transpiled-babel');
+  // The same mongoose instance upstream uses (resolved from upstream's own files).
+  const mongoose = createRequire(join(built, 'server.js'))('mongoose') as { disconnect(): Promise<void> };
+  let server: ClosableServer | undefined;
+  stopCurrent = async () => {
+    if (server) {
+      const drained = await closeServer(server, DRAIN_MS);
+      if (drained === 'cut') console.log(`[habitica] shutdown: requests still open after ${DRAIN_MS} ms were cut`);
+    }
+    await mongoose.disconnect();
+  };
   try {
     const nconf = await importAtRuntime(built, 'libs', 'setupNconf.js');
     const fn = typeof nconf.default === 'function' ? nconf.default : (nconf.default as { default: unknown }).default;
     (fn as () => void)();
-    await importAtRuntime(built, 'server.js');
+    // upstream's server.js installs its own SIGTERM handler: it closes the HTTP server, then disconnects mongoose and
+    // exits without waiting for the requests in flight, and does nothing on SIGINT. Ours above replaces it (drain,
+    // then disconnect), so upstream's is taken off again instead of racing ours. Upstream's logger adds an
+    // unhandledRejection listener too; it would log the same rejections ours already logs (and log the expected
+    // cut-off queries during shutdown as errors), so it is removed as well.
+    const mod = await withoutNewListeners('SIGTERM', () =>
+      withoutNewListeners('unhandledRejection', () => importAtRuntime(built, 'server.js')));
+    server = upstreamServer(mod);
+    if (!server) console.error('[habitica] upstream server.js exports no HTTP server; shutdown will not drain requests');
   } catch (error) {
     // Upstream failed to load (a bug or a broken package, not a passing condition): say so and stop.
     console.error('[habitica] failed to load the Habitica server:', error);
     process.exit(1);
   }
+}
+
+// server.js ends with `exports.default = server`; depending on interop the namespace's default is that server or the
+// module.exports object holding it.
+function upstreamServer(mod: Record<string, unknown>): ClosableServer | undefined {
+  const isServer = (v: unknown): v is ClosableServer =>
+    !!v && typeof (v as ClosableServer).close === 'function' && typeof (v as { listen?: unknown }).listen === 'function';
+  const d = mod.default;
+  if (isServer(d)) return d;
+  const inner = (d as { default?: unknown } | undefined)?.default;
+  return isServer(inner) ? inner : undefined;
 }
 
 async function main() {
@@ -49,7 +114,8 @@ async function main() {
   if (mongo.ok) return startHabitica(dir, secrets, mongo.uri);
   console.error(`[habitica] no usable MongoDB: ${mongo.reason}: ${redact(mongo.detail)}`);
   // Once a retry succeeds the setup page steps aside and Habitica starts here, on the same port: no restart needed.
-  serveSetup(mongo, uri => retryMongo(dir, uri), uri => startHabitica(dir, secrets, uri));
+  const setup = serveSetup(mongo, uri => retryMongo(dir, uri), uri => startHabitica(dir, secrets, uri));
+  stopCurrent = async () => { await closeServer(setup, DRAIN_MS); };
 }
 
 await main();

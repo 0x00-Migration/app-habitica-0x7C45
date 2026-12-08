@@ -1,6 +1,6 @@
 // The page shown instead of Habitica while no usable MongoDB is found. Every GET returns it; POST /__setup/retry
 // probes again (optionally with a URI typed by the user) and answers { ok, reasonZh, reasonEn, detail }.
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import template from '../setup/index.html' with { type: 'text' };
 import type { FailureReason, ProbeResult } from './mongo';
 
@@ -61,7 +61,7 @@ export function serveSetup(
   result: ProbeResult,
   onRetry: (uri?: string) => Promise<ProbeResult>,
   onRecovered: (uri: string) => void | Promise<void>,
-): void {
+): Server {
   let current = result;
   let busy = false;
   let recovering = false;
@@ -109,4 +109,5 @@ export function serveSetup(
   server.listen(Number(process.env.PORT) || 3000, () => {
     console.log(`[habitica] MongoDB not ready (${result.ok ? 'ok' : result.reason}); serving the setup page`);
   });
+  return server;
 }

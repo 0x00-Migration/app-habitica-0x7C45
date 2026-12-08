@@ -18,7 +18,8 @@
   // only from the app's files, never from the backend; a path that is no file here goes to the backend.
   "public": "upstream/website/client/dist",
   // lifetime "app": one backend for all windows, kept across page reloads and navigations (the default, "window",
-  // restarts it on every reload: Habitica takes ~3 s to start). backend.files: what the built upstream server reads
+  // restarts it on every reload: Habitica takes ~3 s to start). Only a speed-up: sessions that ignore it restart the
+  // backend per reload, and src/backend/shutdown.ts makes that SIGTERM clean. backend.files: what the built upstream server reads
   // at run time, from its __dirname/require paths (docs/superpowers/notes/2026-12-04-spike.md, "Task 7");
   // content_cache is generated in the data directory, the setup page is bundled into server.js.
   "backend": {
