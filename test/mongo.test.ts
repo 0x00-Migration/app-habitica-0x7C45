@@ -4,7 +4,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
-import { candidateUris, findMongo, probe, withDefaultDb } from '../src/backend/mongo';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  candidateUris, findMongo, normalizeUri, probe, retryMongo, withDefaultDb, withDirectConnection,
+} from '../src/backend/mongo';
+import { loadSettings } from '../src/backend/state';
 
 const devMongo = resolve(import.meta.dir, '../scripts/dev-mongo.sh');
 const SOCKET_URI = 'mongodb://%2Ftmp%2Fmongodb-27017.sock/habitica?directConnection=true';
@@ -27,8 +33,8 @@ async function closedPort(): Promise<number> {
 
 describe('candidateUris', () => {
   test('candidateUris puts settings uri first then socket then tcp', () => {
-    expect(candidateUris({ mongoUri: 'mongodb://db.example:27017/mine?authSource=admin' }))
-      .toEqual(['mongodb://db.example:27017/mine?authSource=admin', SOCKET_URI, TCP_URI]);
+    expect(candidateUris({ mongoUri: 'mongodb://db.example:27017/mine?authSource=admin&directConnection=true' }))
+      .toEqual(['mongodb://db.example:27017/mine?authSource=admin&directConnection=true', SOCKET_URI, TCP_URI]);
     expect(candidateUris({})).toEqual([SOCKET_URI, TCP_URI]);
   });
 
@@ -38,6 +44,65 @@ describe('candidateUris', () => {
     expect(withDefaultDb('mongodb://h:1?replicaSet=x')).toBe('mongodb://h:1/habitica?replicaSet=x');
     expect(withDefaultDb('mongodb://h:1/other')).toBe('mongodb://h:1/other');
     expect(withDefaultDb('mongodb+srv://c.example/x?retryWrites=true')).toBe('mongodb+srv://c.example/x?retryWrites=true');
+  });
+});
+
+describe('directConnection', () => {
+  test('a plain single-host URI gets directConnection=true', () => {
+    expect(withDirectConnection('mongodb://127.0.0.1:27017')).toBe('mongodb://127.0.0.1:27017/?directConnection=true');
+    expect(withDirectConnection('mongodb://h:1/habitica')).toBe('mongodb://h:1/habitica?directConnection=true');
+    expect(withDirectConnection('mongodb://%2Ftmp%2Fm.sock/habitica')).toBe('mongodb://%2Ftmp%2Fm.sock/habitica?directConnection=true');
+  });
+
+  test('credentials and existing query parameters are kept', () => {
+    expect(withDirectConnection('mongodb://user:p%40ss@h:1/habitica?authSource=admin&tls=false'))
+      .toBe('mongodb://user:p%40ss@h:1/habitica?authSource=admin&tls=false&directConnection=true');
+  });
+
+  test('a URI that already has directConnection or replicaSet is unchanged', () => {
+    for (const uri of ['mongodb://h:1/x?directConnection=false', 'mongodb://h:1/x?a=1&directConnection=true',
+      'mongodb://h:1/x?replicaSet=rs', 'mongodb://u:p@h:1/?authSource=admin&replicaSet=rs0']) {
+      expect(withDirectConnection(uri)).toBe(uri);
+    }
+  });
+
+  test('multi-host and mongodb+srv URIs are unchanged', () => {
+    for (const uri of ['mongodb://a:1,b:2/x', 'mongodb://u:p@a:1,b:2/x?authSource=admin', 'mongodb+srv://c.example/x',
+      'mongodb+srv://u:p@c.example/x?retryWrites=true']) {
+      expect(withDirectConnection(uri)).toBe(uri);
+      expect(normalizeUri(uri)).toBe(uri);
+    }
+  });
+
+  test('normalizeUri adds the database and directConnection', () => {
+    expect(normalizeUri(' mongodb://u:p@127.0.0.1:27017 ')).toBe('mongodb://u:p@127.0.0.1:27017/habitica?directConnection=true');
+    expect(normalizeUri('mongodb://h:1/?authSource=admin')).toBe('mongodb://h:1/habitica?authSource=admin&directConnection=true');
+  });
+
+  test('the settings URI in candidateUris is normalized', () => {
+    expect(candidateUris({ mongoUri: 'mongodb://127.0.0.1:27018' })[0]).toBe('mongodb://127.0.0.1:27018/habitica?directConnection=true');
+  });
+
+  test('the retry path probes and saves the normalized URI', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'habitica-retry-'));
+    try {
+      const probed: string[] = [];
+      const ok = async (uri: string) => { probed.push(uri); return { ok: true as const, uri }; };
+      const r = await retryMongo(dir, 'mongodb://u:p@10.0.0.5:27017', ok, async () => { throw new Error('not used'); });
+      expect(r).toEqual({ ok: true, uri: 'mongodb://u:p@10.0.0.5:27017/habitica?directConnection=true' });
+      expect(probed).toEqual(['mongodb://u:p@10.0.0.5:27017/habitica?directConnection=true']);
+      expect(loadSettings(dir)).toEqual({ mongoUri: 'mongodb://u:p@10.0.0.5:27017/habitica?directConnection=true' });
+
+      // a failing URI is not saved; no URI means trying every candidate again
+      const bad = async () => ({ ok: false as const, reason: 'unreachable' as const, detail: 'x' });
+      await retryMongo(dir, 'mongodb://other:1', bad);
+      expect(loadSettings(dir).mongoUri).toBe('mongodb://u:p@10.0.0.5:27017/habitica?directConnection=true');
+      let found: unknown;
+      await retryMongo(dir, undefined, bad, async s => { found = s; return bad(); });
+      expect(found).toEqual({ mongoUri: 'mongodb://u:p@10.0.0.5:27017/habitica?directConnection=true' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

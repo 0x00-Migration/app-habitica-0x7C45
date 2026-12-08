@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { upstreamRoot } from './paths';
-import type { Settings } from './state';
+import { loadSettings, saveSettings, type Settings } from './state';
 
 export type FailureReason = 'unreachable' | 'not-replica-set' | 'not-primary' | 'auth';
 export type ProbeResult = { ok: true; uri: string } | { ok: false; reason: FailureReason; detail: string };
@@ -23,9 +23,30 @@ export function withDefaultDb(uri: string): string {
   return `${m[1]}/${DEFAULT_DB}${m[4] ?? ''}`;
 }
 
+// Adds directConnection=true to a plain single-host mongodb:// URI that names neither directConnection nor
+// replicaSet. Without it the driver discovers the replica set and then connects to the member hosts from the replica
+// set config. After a bare rs.initiate() in docker, that host is the container's hostname, which the host machine
+// cannot resolve, so server selection times out on a server that is fine. +srv and multi-host URIs are left alone:
+// they ask for discovery on purpose.
+export function withDirectConnection(uri: string): string {
+  const m = /^(mongodb:\/\/[^/?]*)(\/[^?]*)?(?:\?(.*))?$/.exec(uri);
+  if (!m) return uri;
+  const hosts = m[1].slice('mongodb://'.length).replace(/^.*@/, '');
+  if (hosts.includes(',')) return uri;
+  const query = m[3] ?? '';
+  if (/(^|&)(directConnection|replicaSet)=/i.test(query)) return uri;
+  const params = query ? `${query}&directConnection=true` : 'directConnection=true';
+  return `${m[1]}${m[2] ?? '/'}?${params}`;
+}
+
+// A URI as typed by the user or saved in settings.json, made ready to use.
+export function normalizeUri(uri: string): string {
+  return withDirectConnection(withDefaultDb(uri.trim()));
+}
+
 export function candidateUris(settings: Settings): string[] {
   const uris = [SOCKET_URI, TCP_URI];
-  if (settings.mongoUri) uris.unshift(withDefaultDb(settings.mongoUri));
+  if (settings.mongoUri) uris.unshift(normalizeUri(settings.mongoUri));
   return [...new Set(uris)];
 }
 
@@ -176,4 +197,19 @@ export async function findMongo(settings: Settings, uris = candidateUris(setting
   const top = Math.max(...failures.map(f => RANK[f.reason]));
   const best = failures.filter(f => RANK[f.reason] === top);
   return failure(best[0].reason, best.map(f => f.detail).join('; '));
+}
+
+// The setup page's Retry. With a URI typed by the user: probe it (normalized) and save it to settings.json only if it
+// works. Without one: try every candidate again.
+export async function retryMongo(
+  dir: string,
+  uri?: string,
+  probeFn: (uri: string) => Promise<ProbeResult> = probe,
+  findFn: (settings: Settings) => Promise<ProbeResult> = findMongo,
+): Promise<ProbeResult> {
+  if (!uri) return findFn(loadSettings(dir));
+  const full = normalizeUri(uri);
+  const r = await probeFn(full);
+  if (r.ok) saveSettings(dir, { ...loadSettings(dir), mongoUri: full });
+  return r;
 }

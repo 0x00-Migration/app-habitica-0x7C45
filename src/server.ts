@@ -4,10 +4,10 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { habiticaEnv } from './backend/env';
-import { findMongo, probe, withDefaultDb, type ProbeResult } from './backend/mongo';
+import { findMongo, retryMongo } from './backend/mongo';
 import { dataDir, upstreamRoot } from './backend/paths';
 import { redact, serveSetup } from './backend/setup-page';
-import { loadSecrets, loadSettings, saveSettings, type Secrets } from './backend/state';
+import { loadSecrets, loadSettings, type Secrets } from './backend/state';
 
 // Log, never exit: a crash loop would make the runtime stop restarting the backend (4 crashes a minute).
 process.on('unhandledRejection', reason => console.error('[habitica] unhandled rejection:', reason));
@@ -21,14 +21,6 @@ export function ensureDirs(dir: string): void {
 function importAtRuntime(...parts: string[]): Promise<Record<string, unknown>> {
   const url = pathToFileURL(join(...parts)).href;
   return import(url);
-}
-
-async function retry(dir: string, uri?: string): Promise<ProbeResult> {
-  if (!uri) return findMongo(loadSettings(dir));
-  const full = withDefaultDb(uri);
-  const r = await probe(full);
-  if (r.ok) saveSettings(dir, { ...loadSettings(dir), mongoUri: full });
-  return r;
 }
 
 // Runs upstream's server in this process. process.env must be complete before the first upstream import: modules
@@ -57,7 +49,7 @@ async function main() {
   if (mongo.ok) return startHabitica(dir, secrets, mongo.uri);
   console.error(`[habitica] no usable MongoDB: ${mongo.reason}: ${redact(mongo.detail)}`);
   // Once a retry succeeds the setup page steps aside and Habitica starts here, on the same port: no restart needed.
-  serveSetup(mongo, uri => retry(dir, uri), uri => startHabitica(dir, secrets, uri));
+  serveSetup(mongo, uri => retryMongo(dir, uri), uri => startHabitica(dir, secrets, uri));
 }
 
 await main();
