@@ -1,8 +1,8 @@
-From 18d680e85cb0532ff80490a9a78649769eb06988 Mon Sep 17 00:00:00 2001
+From 0b4cc9c9249d9c4d2302d13b75b678d827aaff52 Mon Sep 17 00:00:00 2001
 From: 0x7C45 <w672833109@gmail.com>
 Date: Tue, 8 Dec 2026 12:11:55 +0800
-Subject: [PATCH 8/9] Hide features that cannot work: social login, paid gems,
- subscriptions, email settings
+Subject: [PATCH 08/10] Hide features that cannot work: social login, paid
+ gems, subscriptions, email settings
 
 There is no payment, third-party login, email or push service behind this
 app. The client still offered all of them. Entry points found with
@@ -29,7 +29,8 @@ Buying gems with money and gift purchases:
 - "Purchase Gems" buttons in the item and quest buy dialogs
   (buyModal.vue, buyQuestModal.vue)
 - gems promo and gift promo banners (gemsPromo.vue, giftPromo.vue,
-  snackbars/notifications.vue)
+  (promo banners only: the offset code is unchanged, the banners never
+  show so their height is 0)
 - "Send a gift" dialog: the Subscription / Gems tabs, the subscription
   options and the pay-with-money gem form are hidden; only sending gems
   from the user's own balance remains (sendGiftModal.vue)
@@ -41,6 +42,8 @@ Subscriptions and group plans:
   banner); the route /user/settings/subscription redirects to General
 - "Mystic Hourglasses need a subscription" text and "View Subscriptions"
   button in the item buy dialog (buyModal.vue)
+- the routes /group-plans (logged in) and /static/group-plans, /static/plans
+  redirect to the tasks page / the home page
 - "Group Plans" links in the footer (appFooter.vue) and in the public
   header (static/header.vue); "Upgrade to Group Plan" in the group menu
   (groups/rightSidebar.vue)
@@ -67,16 +70,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../src/components/payments/sendGiftModal.vue | 20 ++---
  .../client/src/components/shops/buyModal.vue  |  7 +-
  .../components/shops/quests/buyQuestModal.vue |  4 +-
- .../components/snackbars/notifications.vue    |  2 +-
  .../client/src/components/static/header.vue   | 16 ----
  website/client/src/components/static/home.vue | 10 ++-
  .../client/src/pages/settings-overview.vue    | 53 +-----------
  .../components/currentPasswordInput.vue       |  2 +-
  .../src/pages/settings/generalSettings.vue    | 14 ----
  .../pages/settings/notificationSettings.vue   | 81 -------------------
- website/client/src/router/static-routes.js    |  6 --
+ website/client/src/router/index.js            |  3 +-
+ website/client/src/router/static-routes.js    | 11 +--
  website/client/src/router/user-routes.js      |  3 +-
- 20 files changed, 58 insertions(+), 269 deletions(-)
+ 20 files changed, 60 insertions(+), 273 deletions(-)
 
 diff --git a/website/client/src/components/appFooter.vue b/website/client/src/components/appFooter.vue
 index cf65a4d..ad462e4 100644
@@ -472,19 +475,6 @@ index 887a46e..97ff40d 100644
            class="btn btn-primary mb-3"
            @click="purchaseGems()"
          >
-diff --git a/website/client/src/components/snackbars/notifications.vue b/website/client/src/components/snackbars/notifications.vue
-index 42b5dde..d26ca4e 100644
---- a/website/client/src/components/snackbars/notifications.vue
-+++ b/website/client/src/components/snackbars/notifications.vue
-@@ -110,7 +110,7 @@ export default {
-       return find(this.currentEventList, event => Boolean(event.gemsPromo) || Boolean(event.promo));
-     },
-     isEventActive () {
--      return Boolean(this.currentEvent?.event);
-+      return false;
-     },
-     notificationBannerHeight () {
-       let scrollPosToCheck = 56;
 diff --git a/website/client/src/components/static/header.vue b/website/client/src/components/static/header.vue
 index e01a067..a51f234 100644
 --- a/website/client/src/components/static/header.vue
@@ -791,11 +781,40 @@ index 47fd647..4ce58e4 100644
    </div>
  </template>
  
+diff --git a/website/client/src/router/index.js b/website/client/src/router/index.js
+index 401f03a..ce4ffbd 100644
+--- a/website/client/src/router/index.js
++++ b/website/client/src/router/index.js
+@@ -38,7 +38,6 @@ const StablePage = () => import('@/components/inventory/stable/index');
+ 
+ // Guilds & Parties
+ const GroupPage = () => import('@/components/groups/group');
+-const GroupPlansAppPage = () => import('@/components/static/groupPlans');
+ const LookingForParty = () => import('@/components/groups/lookingForParty');
+ 
+ // Group Plans
+@@ -116,7 +115,7 @@ const router = new VueRouter({
+     },
+     { name: 'party', path: '/party', component: GroupPage },
+     { name: 'lookingForParty', path: '/looking-for-party', component: LookingForParty },
+-    { name: 'groupPlan', path: '/group-plans', component: GroupPlansAppPage },
++    { name: 'groupPlan', path: '/group-plans', redirect: { name: 'tasks' } },
+     {
+       name: 'groupPlanDetail',
+       path: '/group-plans/:groupId',
 diff --git a/website/client/src/router/static-routes.js b/website/client/src/router/static-routes.js
-index de0feab..0c20443 100644
+index de0feab..35fd1a4 100644
 --- a/website/client/src/router/static-routes.js
 +++ b/website/client/src/router/static-routes.js
-@@ -57,9 +57,6 @@ export const STATIC_ROUTES = {
+@@ -13,7 +13,6 @@ const ContentScheduleFaq = () => import('@/components/static/contentScheduleFaq'
+ const ContactPage = () => import('@/components/static/contact');
+ const FAQPage = () => import('@/components/static/faq');
+ const FeaturesPage = () => import('@/components/static/features');
+-const GroupPlansPage = () => import('@/components/static/groupPlans');
+ // Commenting out merch page see
+ // https://github.com/HabitRPG/habitica/issues/12039
+ // const MerchPage = () => import('@/components/static/merch');
+@@ -57,14 +56,11 @@ export const STATIC_ROUTES = {
      {
        name: 'features', path: 'features', component: FeaturesPage, meta: { requiresLogin: false },
      },
@@ -805,7 +824,22 @@ index de0feab..0c20443 100644
      {
        name: 'front', path: 'front', component: HomePage, meta: { requiresLogin: false },
      },
-@@ -93,9 +90,6 @@ export const STATIC_ROUTES = {
+     {
+-      name: 'groupPlans', path: 'group-plans', component: GroupPlansPage, meta: { requiresLogin: false },
++      name: 'groupPlans', path: 'group-plans', redirect: { name: 'home' },
+     },
+     {
+       name: 'home', path: 'home', component: HomePage, meta: { requiresLogin: false },
+@@ -79,7 +75,7 @@ export const STATIC_ROUTES = {
+       name: 'overview', path: 'overview', component: OverviewPage, meta: { requiresLogin: false },
+     },
+     {
+-      name: 'plans', path: 'plans', component: GroupPlansPage, meta: { requiresLogin: false },
++      name: 'plans', path: 'plans', redirect: { name: 'home' },
+     },
+     {
+       name: 'pressKit', path: 'press-kit', component: PressKitPage, meta: { requiresLogin: false },
+@@ -93,9 +89,6 @@ export const STATIC_ROUTES = {
      {
        name: 'register', path: '/register', component: RegisterLoginReset, meta: { requiresLogin: false },
      },
