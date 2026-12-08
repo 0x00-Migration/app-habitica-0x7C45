@@ -108,3 +108,90 @@ unchanged.
 After: fresh user → tasks page → Sync and `habitica:party-updated`: no members request, `acdev network --failed` and
 `acdev console --level errors` empty. After creating a party (`POST /api/v4/groups`, 201) and reloading, the members
 load (`GET 200 .../party/members`, 3086 B) on creation and again on `habitica:party-updated`; the store holds the member.
+
+# Runtime compatibility (Task 9, end-to-end tests)
+
+Found while writing `e2e/core.e2e.ts` (acdev 1.2.3, runtime `acde/1.1.1`). Each was reproduced with a few injected
+elements or listeners through `acdev eval` in a running session, before and after the fix.
+
+## 4. Modals invisible: fixed elements inside a 0×0 absolute box
+
+bootstrap-vue renders every `b-modal` as `<div id="…___BV_modal_outer_" style="position: absolute; z-index: 1040">`
+(0×0) holding the `.modal` (fixed, full viewport, `overflow-y: auto`) and the `.modal-backdrop` (fixed). In the runtime
+the modal was open (`display: block`, `.show`, opacity 1), took the clicks (`act` on things under it said "covered by
+another element") and was in the semantic tree, but nothing was drawn: the avatar setup after registering, the task
+editor, the party creation dialog and the confirm boxes of patch `0005` were all invisible. With the wrapper's style
+changed in place: `position: absolute` (as shipped) and `position: relative` are not drawn; `position: fixed` (0×0),
+`position: static`, and absolute at full size are drawn. Fix (patch `0015-modal-fixed-wrapper`): the wrapper is
+`position: fixed` at the top left; it keeps its z-index, so the stacking of modals is unchanged.
+
+## 5. `visibility: visible` inside `visibility: hidden` is not drawn
+
+Repro: `<div style="visibility:hidden"><div style="visibility:visible">B</div></div>` draws nothing (browsers draw B).
+intro.js (the guide tours) relies on it: the tooltip is visible inside a hidden reference layer. On the first visit of
+the tasks page and of a new party page the overlay (z-index 999999, `exitOnOverlayClick: false`) covered everything
+and the tooltip with its "Let's Go!" button was invisible: the page could only be freed with Escape. Fix (patch
+`0016-intro-tooltip-visible`): the reference layer is visible with `pointer-events: none`, the tooltip takes clicks.
+
+## 6. No `keypress` for Enter
+
+A listener on the quick-add textarea saw, for `act … key Enter` and for raw `acdev input` key events: `keydown:Enter`,
+`input`, `keyup:Enter` (a letter key gets `keydown`, `keypress`, `input`, `keyup`). The client has 38
+`@keypress.enter` handlers (quick add, task editor, checklist, filters, chat autocomplete …), so Enter did nothing in
+any of them. Fix (patch `0017-enter-keypress`): in the runtime only (user agent `acde/`), a `keypress` is dispatched
+for Enter after the `keydown` handlers (not when the keydown was cancelled or during IME composition; a cancelled
+keypress cancels the keydown).
+
+## 7. Implicit form submission where browsers have none
+
+Repro: a form with two text inputs and a `type=button` button only; Enter in the first input fired `submit` in the
+runtime (the HTML standard: no submit button and more than one field blocking implicit submission → no submission).
+`preventDefault()` on the keydown stops it. The task editor is such a form: Enter in "New checklist item" saved and
+closed the editor (`PUT /api/v4/tasks/<id>`) instead of adding the item. Fix (patch `0018-implicit-submission`): in the
+runtime only, Enter is cancelled in that case and when the default submit button is disabled.
+
+## 8. A redirected navigation keeps the requested URL
+
+`location.href = '/logout-server?redirectToLogin=true'`: the server answers 302 to `/login` (`fetch(…, { redirect:
+'manual' })` shows it), the runtime loads the target document, but `location.href` stays
+`/logout-server?redirectToLogin=true`, so the client router showed "page not found" after every log out. Fix (patch
+`0019-logout-without-redirect`): the client requests `/logout-server` with `fetch()` (same cookie, same server effect)
+and then loads `/` or `/login` itself. The other server redirect of `top-level/auth.js` (the password-reset link from
+an e-mail) is not reachable here: no e-mail is sent.
+
+## 9. Avatar setup reopens after Finish (upstream race)
+
+Not a runtime bug, but it showed up in most test runs: after Finish the server has `flags.welcomed: true` and the store
+`false`. `done()` in `creatorIntro.vue` creates the starter tasks (`POST /api/v4/tasks/user`); that response bumps the
+user version by more than one, so the interceptor in `app.vue` starts `GET /api/v4/user`; then `done()` sets the flag
+in the store and saves it. The GET was served before the save and answers after it, putting `false` back; the next
+user change runs `checkUserAchievements`, which opens the dialog again on its last page with `loading` still set, so
+without a Finish button. Fix (patch `0020-welcomed-after-sync`): load the user once more after the flag is saved.
+Checked by reading the flag in the store for 10 s after registering (false before, true after) and by the
+registration test, which adds a task afterwards and expects no dialog.
+
+## 10. The "Complete" To Do list empties after a sync (upstream)
+
+Also not a runtime bug. `tasks:fetchUserTasks` with `forceLoad` (the Sync button, and the sync the `app.vue`
+interceptor starts when the user version jumps, e.g. after scoring) replaces the store's tasks with `/tasks/user`,
+which has no completed To Do's; the ones `tasks:fetchCompletedTodos` had added are dropped, and the Complete list shows
+"These are your To Do's" until the filter is chosen again. The clear-completed test hit it in two of five full runs
+(checking a To Do, then Complete at once: the sync started by the score answered after the completed list). Fix
+(patch `0021-completed-todos-after-sync`): after a forced reload, load the completed To Do's again when they had been
+loaded. Regression check in the test: with the Complete list shown, Sync, and the completed To Do is still there.
+
+## 11. Test tooling (not app bugs; worked around in `e2e/helpers.ts`)
+
+- **Storage in `acdev test` sessions is per page load**: `localStorage`, `sessionStorage` and cookies are empty again
+  after a reload or navigation (`ACDE_STORAGE` from the environment is not passed on). The tests start their own
+  session with `Acde.launch({ env: { ACDE_STORAGE: <dir under the test's HOME> } })`, which keeps storage across
+  reloads and across a stop and start ("restart").
+- **No second window in a single-app session**: `acde.open('habitica')` brings the running window to the front. The
+  tests run the app in a minimal desktop written to the test's HOME and open the second window from the desktop page
+  with `open('habitica', null, { newWindow: true })`, which shares backend and storage as on Dopame OS.
+- **Role / text locators see about the first 600 elements of a page**: on the tasks page (≈ 900 elements) nothing in a
+  dialog (bootstrap-vue appends them to `<body>`) is found by `getByRole` / `getByText`, although `acde.snapshot()`
+  shows it; buttons injected at the start of `<body>` are found, at the end not. A locator scoped to an element
+  (`page.locator('[role="dialog"]').getByRole('button', { name: 'Next' })`) searches that subtree and finds them.
+- **Bootstrap custom checkboxes are not in the semantic tree** (`opacity: 0`), so the registration's terms checkbox and
+  the tag filter checkboxes are clicked through their label text.

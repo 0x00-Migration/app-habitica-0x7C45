@@ -39,6 +39,14 @@
 | `0011-art-through-backend` | 客户端构建（`vite.config.mjs` 里一个小插件）把产物 JS / CSS 里的 `https://habitica-assets.s3.amazonaws.com/` 换成同源的 `/habitica-assets/`（精灵图 CSS、`sprite.vue`、音效、付款成功和功能介绍页的图）；后端 `src/backend/art-proxy.ts` 把这些路径从 S3 流式转发给页面，不存储 | Dopame OS 页面运行时加载外站图片、CSS 图片和声音的加载器要等服务端关连接才结束响应：带长度或分块的 keep-alive 响应永远加载不完，S3 关连接时又常报「A payload reached EOF, but is not complete」（字节其实收全了）；挂住的加载还占着连接，拖住之后的外站加载。证据见 `docs/superpowers/notes/2026-12-04-runtime-compat.md` | 完成 |
 | `0012-no-display-contents` | 设置页每行外层的 `.d-content`（`display: contents`）改成 `display: table-row-group`；管理员封禁表单不再用 `display: contents` 的 `div` 包 `td`，表单本身就是 `<tr>` | Dopame OS 页面运行时不支持 `display: contents`，「设置 › 常规」和「网站数据」的每一行高度都是 0，看不见也点不到；`table-row-group` 在浏览器和运行时里排出来一样 | 完成 |
 | `0013-party-members-without-party` | 顶栏收到 `habitica:party-updated`（每次同步、施放群体技能都会发）时，只有用户在队伍里才重新加载队伍成员（和顶栏创建时已有的判断一样） | 不在队伍里的用户点「同步」后，客户端请求 `/api/v4/groups/party/members`，服务端回 404（找不到队伍），控制台出现未处理的 Promise 拒绝；服务端行为不变 | 完成 |
+| `0014-accessible-names` | 核心流程里没有名字的控件补上角色和名字：待办 / 每日任务的勾选框以任务标题命名并带 `aria-checked`；奖励的兑换按钮叫「<奖励名>, <价格> Gold」；生命、经验、法力条是带数值的 `progressbar`；顶栏金币是名为「Gold」的 `status`；「Delete Completed」、各栏的筛选（All / Active / Complete …）、首次进入时形象设置对话框的 Prev / Next / Finish、通知里邀请的 Accept / Reject（任务审批的 Approve / Needs Work）是按钮（也能用回车） | 读屏和按角色、名字操作界面（总管、端到端测试）都要靠这些名字区分控件 | 完成 |
+| `0015-modal-fixed-wrapper` | bootstrap-vue 每个对话框外层那个 0×0、`position: absolute` 的包装 `div` 改成 `position: fixed`（仍在左上角、`z-index` 不变） | Dopame OS 页面运行时不画 0×0 绝对（或相对）定位盒子里的 `position: fixed` 元素：形象设置、编辑任务、建队伍、补丁 `0005` 的确认框等所有对话框都打开了、在 DOM 里、也接收点击，但看不见，页面像卡死 | 完成 |
+| `0016-intro-tooltip-visible` | 引导教程（intro.js）的提示层改为可见但不接收点击，提示框本身接收点击 | intro.js 把提示框放在 `visibility: hidden` 的层里、自己设 `visibility: visible`；页面运行时不画隐藏元素里的可见子元素，第一次进任务页、队伍页时只剩一层遮罩挡住整个页面，提示框和「Let's Go!」按钮看不见（遮罩点了不关，只能按 Esc） | 完成 |
+| `0017-enter-keypress` | 只在页面运行时里（UA 含 `acde/`）：回车的 `keydown` 处理完后补发一个 `keypress`（`keydown` 被取消或输入法组字时不发，`keypress` 被取消则取消 `keydown`） | 页面运行时按回车只发 `keydown` / `input` / `keyup`，不发 `keypress`（其他键有）；客户端 38 处用 `@keypress.enter`：快速添加任务、任务对话框、清单、标签、筛选、聊天自动补全……回车全都没反应 | 完成 |
+| `0018-implicit-submission` | 只在页面运行时里：表单的默认提交按钮被禁用，或表单没有提交按钮却有不止一个文本框时，在文本框里按回车不再提交表单 | 页面运行时在 HTML 标准规定不提交的这两种情况下也提交表单；编辑任务的对话框就是这样的表单，在「New checklist item」里按回车会直接保存并关掉对话框，清单子项加不上 | 完成 |
+| `0019-logout-without-redirect` | 退出登录时先用请求访问 `/logout-server`（结束服务端会话），再自己跳到 `/`（或 `/login`） | 原来是页面直接跳到 `/logout-server`，服务端再重定向到 `/`；页面运行时跟随了重定向却保留原地址，前端路由把 `/logout-server` 当成不存在的页面，每次退出都显示「页面找不到」 | 完成 |
+| `0020-welcomed-after-sync` | 首次进入时的形象设置点「Finish」后，等「已欢迎」标记存到服务端，再重新加载一次用户数据 | 点 Finish 会建好示例任务，这让客户端同时开始整份重新加载用户数据；这份数据晚于标记回来时，把「未欢迎」又写回本地，下一次用户数据变动（比如加一个任务）就重新打开形象设置，停在没有 Finish 按钮的最后一页。原项目自己的竞态，在页面运行时里的端到端测试中大多数时候都会出现 | 完成 |
+| `0021-completed-todos-after-sync` | 整份重新加载任务（点「同步」，或用户数据版本跳了时客户端自己发起的同步）后，如果已完成的待办之前加载过，就再加载一次 | 服务端的 `/tasks/user` 不带已完成的待办，整份重新加载会把它们从本地列表里冲掉：待办栏停在「Complete」时点一下同步，列表就空了；勾掉待办后马上切到「Complete」也常常是空的（勾选引起的同步晚到）。原项目自己的问题 | 完成 |
 | — | 去掉 `firebase-admin`、`@google-cloud/trace-agent`、支付（Stripe、PayPal、Amazon、Apple/Google 内购）和第三方登录（Facebook、Google、Apple） | 原生扩展加载不了；其余依赖外部账号和密钥，在本机用不上 | 计划 |
 | — | `confirm()` 换成页面内对话框（推荐清单统计有 25 处：清除已完成待办、用宝石买外观、选职业、退出队伍等） | Dopame OS 页面里 `confirm()` 恒为 `false`，这些操作会直接被取消 | 计划 |
 | — | 注册和登录只走本地账号（用户名、邮箱、密码），不发邮件 | 本机没有邮件服务 | 计划 |
@@ -77,6 +85,11 @@ MongoDB 的许可证（SSPL）不允许随包，所以由使用者自己装好�
    新建一个队伍 → 在队伍聊天里发一条消息 → 再开一个应用窗口，打开队伍页面。
    应看到：第二个窗口里能看到这条消息。
 
+**自动验证：** `e2e/core.e2e.ts` 在真实的页面运行时里把上面五条（再加清除已完成待办的确认框、从通知里接受队伍邀请、10 级选职业）
+各走一遍，控件只按角色和名字找。先 `scripts/dev-mongo.sh up` 起开发用的 MongoDB，再 `acdev test`。每个测试自己启动应用（带一个
+空桌面，存储放在测试的临时 HOME 下），所以能开第二个窗口，也能整个关掉再打开（「关掉应用再打开」那一条）；原因写在
+`e2e/helpers.ts` 开头。失败时设 `HABITICA_E2E_EVIDENCE=<目录>` 可以留下应用会话的截图、语义树和后端日志。
+
 ## 新功能
 
 暂无。
@@ -110,6 +123,8 @@ scripts/build-upstream.sh  bun install 的 postinstall：取原项目、打补�
 scripts/upstream-commit    原项目固定的提交号（没有子模块时按它取代码）
 scripts/test-build.sh      从提交的 HEAD 全新克隆，跑两遍 bun install，检查构建结果
 src/                 适配层
+test/                适配层和补丁的单元测试（bun test）
+e2e/                 端到端测试（acdev test）：五项核心功能
 acde.config.jsonc    应用配置
 LICENSE              原项目的许可证
 LICENSE-ASSETS.md    随包的界面美术素材的授权（CC-BY-NC-SA 3.0）
