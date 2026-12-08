@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { handleArt, interceptRequests } from './backend/art-proxy';
 import { habiticaEnv } from './backend/env';
-import { findMongo, retryMongo } from './backend/mongo';
+import { findMongo, retryMongo, withSelectionTimeout } from './backend/mongo';
+import { handleOffline } from './backend/offline-page';
 import { dataDir, upstreamRoot } from './backend/paths';
 import { redact, serveSetup } from './backend/setup-page';
 import { closeServer, isClosedClientError, makeShutdown, type ClosableServer } from './backend/shutdown';
@@ -64,10 +65,13 @@ function importAtRuntime(...parts: string[]): Promise<Record<string, unknown>> {
 // read nconf (and so the environment) at load time.
 async function startHabitica(dir: string, secrets: Secrets, uri: string) {
   console.log(`[habitica] MongoDB at ${redact(uri)}`);
-  Object.assign(process.env, habiticaEnv(secrets, uri, dir));
+  Object.assign(process.env, habiticaEnv(secrets, withSelectionTimeout(uri), dir));
   const built = join(upstreamRoot(), 'website', 'transpiled-babel');
   // The same mongoose instance upstream uses (resolved from upstream's own files).
-  const mongoose = createRequire(join(built, 'server.js'))('mongoose') as { disconnect(): Promise<void> };
+  const mongoose = createRequire(join(built, 'server.js'))('mongoose') as {
+    disconnect(): Promise<void>;
+    connection: { readyState: number };
+  };
   let server: ClosableServer | undefined;
   stopCurrent = async () => {
     if (server) {
@@ -89,8 +93,14 @@ async function startHabitica(dir: string, secrets: Secrets, uri: string) {
       withoutNewListeners('unhandledRejection', () => importAtRuntime(built, 'server.js')));
     server = upstreamServer(mod);
     if (!server) console.error('[habitica] upstream server.js exports no HTTP server; shutdown will not drain requests');
-    // /habitica-assets/*: art streamed from the S3 bucket (patch 0011), ahead of upstream's Express app.
-    else interceptRequests(server as unknown as Parameters<typeof interceptRequests>[0], handleArt);
+    // Ahead of upstream's Express app: /habitica-assets/* (art streamed from the S3 bucket, patch 0011), and the page
+    // itself while the MongoDB connection is down (see offline-page.ts). readyState 0 is "disconnected": mongoose
+    // reports it once the driver has lost MongoDB, and returns to 1 when it is back. Not 2 ("connecting"): upstream
+    // starts connecting before it listens, so the app's first window may load while the connection is still coming up.
+    else {
+      interceptRequests(server as unknown as Parameters<typeof interceptRequests>[0],
+        (req, res) => handleArt(req, res) || handleOffline(req, res, () => mongoose.connection.readyState !== 0));
+    }
   } catch (error) {
     // Upstream failed to load (a bug or a broken package, not a passing condition): say so and stop.
     console.error('[habitica] failed to load the Habitica server:', error);

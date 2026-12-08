@@ -39,6 +39,20 @@ export function withDirectConnection(uri: string): string {
   return `${m[1]}${m[2] ?? '/'}?${params}`;
 }
 
+// How long a MongoDB operation of Habitica's waits for a usable server before it fails (the driver's default is
+// 30 s). While MongoDB is down, every request of the page waits this long and then gets an error the page shows
+// ("An unexpected error occurred."); 30 s of a page that does nothing reads as a hang. A local single-node replica
+// set answers in milliseconds when it is up, so 5 s only cuts the wait when it is not.
+export const SELECTION_TIMEOUT_MS = 5000;
+
+// Adds serverSelectionTimeoutMS to the URI Habitica connects with, unless the URI sets it already.
+export function withSelectionTimeout(uri: string, ms = SELECTION_TIMEOUT_MS): string {
+  const [base, query = ''] = uri.split(/\?(.*)/s, 2);
+  if (/(^|&)serverSelectionTimeoutMS=/i.test(query)) return uri;
+  const params = query ? `${query}&serverSelectionTimeoutMS=${ms}` : `serverSelectionTimeoutMS=${ms}`;
+  return `${base}${base.includes('/', base.indexOf('//') + 2) ? '' : '/'}?${params}`;
+}
+
 // A URI as typed by the user or saved in settings.json, made ready to use.
 export function normalizeUri(uri: string): string {
   return withDirectConnection(withDefaultDb(uri.trim()));
