@@ -201,7 +201,7 @@ bun test                     # 适配层和补丁的单元测试（会重建开�
 
 ## 安装与使用
 
-**需要：** Bun 1.4.5（`package.json` 的 `packageManager`）、git、acdev 1.2.3、能上网（构建时下载原项目和依赖）。不需要 Node。
+**需要：** Bun 1.4.5（`package.json` 的 `packageManager`）、git、acdev 1.2.3-ces.7（比赛用的版本；开发时用 1.2.3，两个版本都跑过完整质量检查）、能上网（构建时下载原项目和依赖）。不需要 Node。
 
 **构建和安装：**
 
