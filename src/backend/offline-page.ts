@@ -1,14 +1,16 @@
 // While Habitica runs but its MongoDB connection is down (MongoDB stopped after the app started), a window that loads
 // the page gets this short notice instead of Habitica's client. The client would show its loading screen forever:
 // its first requests (/api/v4/i18n/core, /api/v4/user …) fail after the server-selection timeout and its error
-// notices stay hidden behind that screen. The notice reloads itself every few seconds, so the window becomes Habitica
-// again as soon as MongoDB is back; nothing restarts. Pages already open keep running and show Habitica's own error
+// notices stay hidden behind that screen. The notice loads the page again every few seconds, so the window becomes
+// Habitica again as soon as MongoDB is back; nothing restarts. It navigates with location.replace(), never
+// location.reload(): on Dopame OS a reload restarts the window's backend. Pages already open keep running and show Habitica's own error
 // notice on each failed action.
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { notRunningActionsScript, OFFLINE_NOT_RUNNING } from './actions';
 
 export const RELOAD_MS = 5000;
 
-const HTML = `<!DOCTYPE html>
+export const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -31,9 +33,10 @@ const HTML = `<!DOCTYPE html>
   <p>Habitica 已在运行，但它的 MongoDB 停止了或连不上。数据没有丢：MongoDB 恢复后这里会自动回到 Habitica（每 ${RELOAD_MS / 1000} 秒重试一次）。</p>
   <p lang="en" class="muted">Habitica is running, but its MongoDB stopped or cannot be reached. No data is lost: this
     window returns to Habitica by itself once MongoDB is back (it retries every ${RELOAD_MS / 1000} seconds).</p>
-  <button id="retry" type="button" onclick="location.reload()">重试 / Retry</button>
+  <button id="retry" type="button" onclick="location.replace(location.href.split('#')[0])">重试 / Retry</button>
 </main>
-<script>setTimeout(function () { location.reload(); }, ${RELOAD_MS});</script>
+<script>setTimeout(function () { location.replace(location.href.split('#')[0]); }, ${RELOAD_MS});</script>
+${notRunningActionsScript(OFFLINE_NOT_RUNNING)}
 </body>
 </html>
 `;
@@ -52,9 +55,9 @@ export function handleOffline(req: IncomingMessage, res: ServerResponse, connect
   // 200, as the setup page: the runtime shows the entry page it gets, and this one is a page to show.
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
-    'content-length': String(Buffer.byteLength(HTML)),
+    'content-length': String(Buffer.byteLength(OFFLINE_HTML)),
     'cache-control': 'no-store',
   });
-  res.end(req.method === 'HEAD' ? undefined : HTML);
+  res.end(req.method === 'HEAD' ? undefined : OFFLINE_HTML);
   return true;
 }

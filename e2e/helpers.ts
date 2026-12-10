@@ -56,6 +56,7 @@ export async function launchApp(home: string, env: Record<string, string> = {}):
   let closed = false;
   try {
     const app = await acde.open('habitica', { timeout: 60_000 });
+    await pastStartingPage(app);
     return {
       acde,
       app,
@@ -71,6 +72,28 @@ export async function launchApp(home: string, env: Record<string, string> = {}):
   } catch (error) {
     await acde.close();
     throw error;
+  }
+}
+
+// A new backend first answers with the starting page (src/backend/starting-page.ts), which loads the window's URL again
+// once Habitica (or the setup page) answers. Waits until that has happened, so no test starts on a page about to go.
+export async function pastStartingPage(page: AppWindow, timeoutMs = 60_000): Promise<void> {
+  // Past it once the backend no longer answers as the starting server (see src/backend/starting-page.ts) and the
+  // window no longer shows the starting page (it moves on by itself right after). Asked from the page, which may still
+  // be loading, or going away while it moves on: those errors just mean "not yet".
+  const past = `fetch('/api/v4/status', { cache: 'no-store' })
+    .then(r => r.text().then(() => !r.headers.get('x-habitica-starting')))
+    .then(up => up && !(document.title === 'Habitica' && document.querySelector('main[role="status"]')))`;
+  const end = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    try {
+      if (await page.evaluate<boolean>(past)) return;
+    } catch (error) {
+      last = error;
+    }
+    if (Date.now() > end) throw new Error(`still on the starting page after ${timeoutMs} ms${last ? ` (${String(last)})` : ''}`);
+    await new Promise(resolve => setTimeout(resolve, 250));
   }
 }
 

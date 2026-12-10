@@ -1,5 +1,6 @@
-// The five core features of Habitica (README 「核心功能怎么验」), end to end in the real page runtime against the
-// dev MongoDB (scripts/dev-mongo.sh up). See e2e/helpers.ts for why each test starts its own app session.
+// The five core features of Habitica (README 「核心功能怎么验」), then the system agent's actions, end to end in the real
+// page runtime against the dev MongoDB (scripts/dev-mongo.sh up). See e2e/helpers.ts for why each test starts its own
+// app session.
 import { expect, test } from 'acdev/test';
 import {
   api, backendLines, closeDialogs, dialog, dismissTour, getUser, keepEvidence, launchApp, logIn, logOut, openSecondWindow, quickAdd, raiseGold,
@@ -274,3 +275,142 @@ test('choosing a class at level 10', async ({ home }) => {
     await expect(app.getByText('Level 10 Warrior')).toBeVisible();
   });
 }, TIMEOUT);
+
+// ---- The system agent's actions ----
+//
+// In this file, not one of its own: `acdev test` runs files side by side, and two files of one project rebuilding
+// its acdev dev copy at the same time break each other's sessions.
+//
+// The app actions (the "actions" in acde.config.jsonc, answered by the page: patch 0022's
+// upstream/website/client/src/libs/acdeActions.js), called the way the system agent calls them (acde.action, what
+// `acdev action` and the MCP tool use), against a session started like every other e2e test (see e2e/helpers.ts).
+// The handlers' logic is unit tested against a fake API (test/actions.test.ts); here the same handlers run in the
+// real page runtime against the real Habitica API with the signed-in user's credentials, and what they change shows
+// in the open window. A fresh account also gets Habitica's example tasks, so lists are checked for this test's own
+// tasks, not for exact totals.
+const ACTIONS_TIMEOUT = 300_000;
+
+type Answer = { ok?: true; output?: any; approved?: boolean; error?: { code: string; message: string } };
+
+test('the task actions answer as the system agent and change the open window', async ({ home }) => {
+  const session = await launchApp(home);
+  try {
+    const { acde, app } = session;
+    const act = (name: string, args: Record<string, unknown> = {}) => acde.action('habitica', name, args) as Promise<Answer>;
+    const errorOf = async (name: string, args: Record<string, unknown> = {}) => (await act(name, args)).error;
+
+    // Nobody is signed in yet: the action refuses cleanly, without a single API call.
+    const signedOut = await act('get_stats');
+    expect(signedOut).toMatchObject({ error: { code: 'signed_out' } });
+
+    const { username } = await registerUser(app, 'a');
+    const stats = await act('get_stats');
+    expect(stats).toMatchObject({ ok: true, output: { username, level: 1, inParty: false } });
+    expect(typeof stats.output.displayName).toBe('string');
+
+    // Bad arguments and an unknown name are refused without a call to Habitica.
+    expect((await errorOf('create_task', { type: 'quest', text: 'x' }))?.code).toBe('invalid');
+    expect((await errorOf('create_task', { type: 'todo', text: ' ' }))?.code).toBe('invalid');
+    expect((await errorOf('list_tasks', { type: 'nope' }))?.code).toBe('invalid');
+    expect((await errorOf('score_task', { task: 'x', direction: 'sideways' }))?.code).toBe('invalid');
+    expect((await errorOf('score_task', { task: 'no such task' }))?.code).toBe('not_found');
+    expect((await errorOf('no_such_action'))?.code).toBe('no_action');
+
+    // create_task: a hard To Do, a habit, a reward — the To Do shows in the open window (the handler refreshes it).
+    const todo = `Ship the report ${uniqueName('t')}`;
+    const rewardText = `Coffee ${uniqueName('r')}`;
+    const habitText = `Drink water ${uniqueName('h')}`;
+    const created = await act('create_task', { type: 'todo', text: todo, notes: 'by Friday', difficulty: 'hard' });
+    expect(created).toMatchObject({ ok: true, output: { task: { type: 'todo', text: todo, notes: 'by Friday', difficulty: 'hard', completed: false } } });
+    const todoId = created.output!.task.id;
+    await expect(app.getByRole('heading', { name: todo, level: 3 })).toBeVisible({ timeout: 30_000 });
+    await act('create_task', { type: 'habit', text: habitText });
+    await act('create_task', { type: 'reward', text: rewardText, cost: 2 });
+
+    // list_tasks: this test's own task is in the To Do's list (a fresh account also has example tasks).
+    const todos = await act('list_tasks', { type: 'todo' });
+    const listed = todos.output.tasks.filter((t: any) => t.id === todoId);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ id: todoId, type: 'todo', text: todo, difficulty: 'hard', completed: false });
+
+    // score_task by name (case does not matter): the To Do is completed, the stats in the answer match the top bar.
+    const expBefore = await shownExp(app);
+    const scored = await act('score_task', { task: `  ${todo.toUpperCase()} ` });
+    expect(scored).toMatchObject({ ok: true, output: { direction: 'up', task: { id: todoId, text: todo } } });
+    expect(scored.output.stats.exp).toBeGreaterThan(expBefore);
+    expect(scored.output.stats.gold).toBeGreaterThan(0);
+    await closeDialogs(app);
+    const after = (await act('list_tasks', { type: 'todo' })).output.tasks;
+    expect(after.some((t: any) => t.id === todoId)).toBe(false);
+    const completedList = (await act('list_tasks', { type: 'todo', includeCompleted: true })).output.tasks;
+    expect(completedList.find((t: any) => t.id === todoId)).toMatchObject({ completed: true });
+    // And down opens it again, also by id.
+    expect((await act('score_task', { task: todoId, direction: 'down' })).output.task.completed).toBe(false);
+    await expect(app.getByRole('checkbox', { name: todo })).toBeVisible({ timeout: 30_000 });
+    // Open already: a clean answer (Habitica's API would refuse with a 401 the window shows as an error).
+    expect(await errorOf('score_task', { task: todoId, direction: 'down' })).toMatchObject({ code: 'invalid' });
+
+    // buy_reward: refused while the gold does not cover it; bought once it does, and the gold is spent.
+    const rewards = await act('list_tasks', { type: 'reward' });
+    const reward = rewards.output.tasks.find((t: any) => t.text === rewardText);
+    expect(reward).toBeTruthy();
+    expect(await errorOf('buy_reward', { reward: reward.text })).toMatchObject({ code: 'not_enough_gold' });
+    await raiseGold(app, 10);
+    const bought = await act('buy_reward', { reward: reward.text });
+    expect(bought).toMatchObject({ ok: true, output: { reward: reward.text, cost: 2 } });
+    const goldLeft = bought.output.gold;
+    await expect.poll(() => shownGold(app), { timeout: 30_000 }).toBe(Math.floor(goldLeft));
+    // A reward is not scored by hand.
+    expect(await errorOf('score_task', { task: reward.text })).toMatchObject({ code: 'invalid' });
+
+    // delete_task: gone from the list and from the open window.
+    const habits = (await act('list_tasks', { type: 'habit' })).output.tasks;
+    const habit = habits.find((t: any) => t.text === habitText);
+    const deleted = await act('delete_task', { task: habit.id });
+    expect(deleted).toMatchObject({ ok: true, output: { deleted: { id: habit.id, text: habit.text } } });
+    await expect(app.getByRole('heading', { name: habit.text, level: 3 })).toHaveCount(0, { timeout: 30_000 });
+    expect(await errorOf('delete_task', { task: habit.id })).toMatchObject({ code: 'not_found' });
+
+    expect(unhandled(session)).toEqual([]);
+  } catch (error) {
+    await keepEvidence(session);
+    throw error;
+  } finally {
+    await session.close();
+  }
+}, ACTIONS_TIMEOUT);
+
+test('party chat actions: refused without a party, then post and read', async ({ home }) => {
+  const session = await launchApp(home);
+  try {
+    const { acde, app } = session;
+    const act = (name: string, args: Record<string, unknown> = {}) => acde.action('habitica', name, args) as Promise<Answer>;
+
+    // Suffixes are unique within this file: the users share one run id (uniqueName), and 'c' is the party test's.
+    const { username } = await registerUser(app, 'y');
+    expect((await act('read_party_chat')).error?.code).toBe('no_party');
+    expect((await act('post_party_chat', { message: 'hi' })).error?.code).toBe('no_party');
+    expect((await act('post_party_chat', { message: ' ' })).error?.code).toBe('invalid');
+
+    // A party of the signed-in user (what the window's "Create a Party" button does), then chat through the actions.
+    await api(app, 'POST', '/api/v3/groups', { type: 'party', privacy: 'private', name: `Party ${username}` });
+    expect((await act('get_stats')).output.inParty).toBe(true);
+
+    const first = `Hello party ${uniqueName('m')}`;
+    const posted = await act('post_party_chat', { message: first });
+    expect(posted).toMatchObject({ ok: true, output: { text: first } });
+    expect(posted.output.timestamp).toBeGreaterThan(0);
+    const second = `Second message ${uniqueName('m')}`;
+    expect((await act('post_party_chat', { message: second })).ok).toBe(true);
+    const read = await act('read_party_chat', { limit: 2 });
+    expect(read.output.messages.map((m: any) => m.text)).toEqual([second, first]);
+    expect(read.output.messages.every((m: any) => typeof m.from === 'string' && m.from.length > 0)).toBe(true);
+
+    expect(unhandled(session)).toEqual([]);
+  } catch (error) {
+    await keepEvidence(session);
+    throw error;
+  } finally {
+    await session.close();
+  }
+}, ACTIONS_TIMEOUT);

@@ -13,6 +13,14 @@ export type ProbeResult = { ok: true; uri: string } | { ok: false; reason: Failu
 
 export const SOCKET_URI = 'mongodb://%2Ftmp%2Fmongodb-27017.sock/habitica?directConnection=true';
 export const TCP_URI = 'mongodb://127.0.0.1:27017/habitica?directConnection=true';
+
+// The socket mongod makes with --unixSocketPrefix <the app's data directory>. On Dopame OS each window's backend runs in
+// a sandbox with its own network namespace (only lo) and its own /tmp: the system's mongod on 127.0.0.1:27017 or
+// /tmp/mongodb-27017.sock is not reachable from it, but the app's data directory is the same directory inside and
+// outside the sandbox, and a Unix socket in it connects through (checked in the Dopame OS guest). Tried first.
+export function dataDirSocketUri(dir: string): string {
+  return `mongodb://${encodeURIComponent(join(dir, 'mongodb-27017.sock'))}/habitica?directConnection=true`;
+}
 const DEFAULT_DB = 'habitica';
 const INITIATE_WAIT_MS = 15_000;
 
@@ -58,8 +66,9 @@ export function normalizeUri(uri: string): string {
   return withDirectConnection(withDefaultDb(uri.trim()));
 }
 
-export function candidateUris(settings: Settings): string[] {
+export function candidateUris(settings: Settings, dir?: string): string[] {
   const uris = [SOCKET_URI, TCP_URI];
+  if (dir) uris.unshift(dataDirSocketUri(dir));
   if (settings.mongoUri) uris.unshift(normalizeUri(settings.mongoUri));
   return [...new Set(uris)];
 }
@@ -200,7 +209,7 @@ const RANK: Record<FailureReason, number> = { unreachable: 0, 'not-replica-set':
 
 // Tries the candidates in order; the first usable one wins, otherwise the failure that says the most (a server that
 // answers beats one that does not).
-export async function findMongo(settings: Settings, uris = candidateUris(settings)): Promise<ProbeResult> {
+export async function findMongo(settings: Settings, uris: string[] = candidateUris(settings)): Promise<ProbeResult> {
   const failures: Extract<ProbeResult, { ok: false }>[] = [];
   for (const uri of uris) {
     const r = await probe(uri);
@@ -219,7 +228,7 @@ export async function retryMongo(
   dir: string,
   uri?: string,
   probeFn: (uri: string) => Promise<ProbeResult> = probe,
-  findFn: (settings: Settings) => Promise<ProbeResult> = findMongo,
+  findFn: (settings: Settings) => Promise<ProbeResult> = s => findMongo(s, candidateUris(s, dir)),
 ): Promise<ProbeResult> {
   if (!uri) return findFn(loadSettings(dir));
   const full = normalizeUri(uri);

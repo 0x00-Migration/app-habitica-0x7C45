@@ -46,9 +46,13 @@ describe('offline page', () => {
     expect(out.headers['cache-control']).toBe('no-store');
     expect(out.body).toContain('Habitica 暂时连不上 MongoDB');
     expect(out.body).toContain('MongoDB stopped or cannot be reached');
-    expect(out.body).toContain('location.reload()');
+    expect(out.body).toContain('location.replace(');
+    expect(out.body).not.toContain('location.reload'); // on Dopame OS a reload restarts the backend
     expect(Number(out.headers['content-length'])).toBe(Buffer.byteLength(out.body!));
     expect(out.body).not.toMatch(/<(script|link|img)[^>]+(src|href)=/); // no external resources
+    // The actions still answer, with a clean error: Habitica is running, but MongoDB is down.
+    expect(out.body).toContain('acde:actions');
+    expect(out.body).toContain('habitica_not_running');
   });
 
   test('disconnected: API requests still go to Habitica (which answers them with its own error)', () => {

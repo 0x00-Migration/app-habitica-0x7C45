@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createServer } from 'node:net';
-import { redact, renderSetup, serveSetup } from '../src/backend/setup-page';
+import { inSandbox, redact, renderSetup, serveSetup, shellQuote } from '../src/backend/setup-page';
 import type { ProbeResult } from '../src/backend/mongo';
 
 describe('setup page', () => {
@@ -87,5 +87,32 @@ describe('setup page', () => {
     const again = createServer();
     await new Promise<void>((resolve, reject) => { again.once('error', reject); again.listen(port, '127.0.0.1', resolve); });
     await new Promise(r => again.close(r));
+  });
+});
+
+describe('setup page on Dopame OS', () => {
+  const lo = 'Inter-|   Receive\n face |bytes\n    lo:     400       8    0\n';
+  const eth = lo + '  enp0s1:  1000 10 0\n';
+
+  test('inSandbox: only lo in /proc/net/dev', () => {
+    expect(inSandbox(lo)).toBe(true);
+    expect(inSandbox(eth)).toBe(false);
+    expect(inSandbox('')).toBe(false);
+  });
+
+  test('names the data directory socket and says why when sandboxed', () => {
+    const fail: ProbeResult = { ok: false, reason: 'unreachable', detail: 'connect ECONNREFUSED 127.0.0.1:27017' };
+    const html = renderSetup(fail, '/home/someone/.local/share/acde/apps/habitica', true);
+    expect(html).toContain('--unixSocketPrefix /home/someone/.local/share/acde/apps/habitica</code>');
+    expect(html).toContain('/home/someone/.local/share/acde/apps/habitica/mongodb-27017.sock');
+    expect(html).toContain('Dopame OS 的应用沙箱');
+    expect(html).toContain('Dopame OS app sandbox');
+    expect(html).not.toContain('{{');
+    // A data directory with a space stays one word in the copy-paste command.
+    expect(renderSetup(fail, "/home/a b/it's", true)).toContain('--unixSocketPrefix &#39;/home/a b/it&#39;\\&#39;&#39;s&#39;</code>');
+    expect(shellQuote("/home/a b/it's")).toBe("'/home/a b/it'\\''s'");
+    const plain = renderSetup(fail, '/d', false);
+    expect(plain).not.toContain('Dopame OS 的应用沙箱');
+    expect(plain).not.toContain('{{');
   });
 });

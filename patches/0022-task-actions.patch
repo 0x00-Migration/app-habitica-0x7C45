@@ -1,0 +1,380 @@
+From 93f631e91e329df15132e1e439c2bc4f9aa2cfbb Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Thu, 10 Dec 2026 17:08:14 +0800
+Subject: [PATCH] Task actions for the system agent (acde:actions)
+
+A new lib (src/libs/acdeActions.js) answers the app actions the Dopame
+config declares (the "actions" array: list_tasks, create_task, score_task,
+buy_reward, get_stats, read_party_chat, post_party_chat, delete_task) in
+every window, registered from main.js: each handler calls Habitica's own
+API as the user signed in in that window (axios carries the session's
+x-api-user / x-api-key headers) and refreshes the window's user and task
+data, so what an action changes shows in the UI at once. No new
+authentication: nobody signed in, every action answers signed_out.
+
+The handlers are pure logic over a supplied api caller so they are unit
+tested against a fake API (the repo's test/actions.test.ts); the
+registration imports acde:actions through a variable like the
+external-links dialog, so the build leaves it to the runtime and a plain
+browser registers nothing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/libs/acdeActions.js | 305 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ website/client/src/main.js             |  24 +++
+ 2 files changed, 329 insertions(+)
+ create mode 100644 website/client/src/libs/acdeActions.js
+
+diff --git a/website/client/src/libs/acdeActions.js b/website/client/src/libs/acdeActions.js
+new file mode 100644
+index 0000000..99584c3
+--- /dev/null
++++ b/website/client/src/libs/acdeActions.js
+@@ -0,0 +1,305 @@
++// The page side of the app actions (the "actions" in acde.config.jsonc): what the Dopame system agent and other
++// agents can ask of Habitica. Each handler calls Habitica's own API as the user signed in in this window (the api
++// given to makeHandlers(); main.js wires that to axios, whose requests carry the session's x-api-user / x-api-key
++// headers) and refreshes this window's data, so what an action changes shows in the UI at once.
++//
++// Deliberately free of imports and browser globals, so test/actions.test.ts can run it against a fake API
++// (registerDopameActions(), the one function that touches the outside world, is only called by main.js).
++
++export const ACTION_NAMES = [
++  'list_tasks', 'create_task', 'score_task', 'buy_reward', 'get_stats',
++  'read_party_chat', 'post_party_chat', 'delete_task',
++];
++
++const TYPES = ['habit', 'daily', 'todo', 'reward'];
++const PLURAL = { habit: 'habits', daily: 'dailys', todo: 'todos', reward: 'rewards' };
++const DIFFICULTY = { trivial: 0.1, easy: 1, medium: 1.5, hard: 2 };
++const DIFFICULTY_BY_PRIORITY = {};
++for (const name of Object.keys(DIFFICULTY)) DIFFICULTY_BY_PRIORITY[DIFFICULTY[name]] = name;
++
++const round2 = n => Math.round(n * 100) / 100;
++
++// An error of the handlers' own (bad input, nothing found): its code becomes the action's error code (see run()).
++// Marked, because axios errors carry a code of their own (ERR_BAD_REQUEST …) that is no action error code.
++function bad (code, message) {
++  const e = new Error(message);
++  e.code = code;
++  e.actionError = true;
++  return e;
++}
++
++// Chat timestamps come as milliseconds from the chat list but as an ISO string from a new message: always milliseconds.
++function millis (t) {
++  if (typeof t === 'string') {
++    const ms = Date.parse(t);
++    return Number.isNaN(ms) ? null : ms;
++  }
++  return typeof t === 'number' ? t : null;
++}
++
++const SIGNED_OUT = 'nobody is signed in to Habitica; register or log in in the Habitica window first';
++
++// Habitica's own 401 answers that mean the credentials are missing or no longer valid (server/middlewares/auth.js:
++// InvalidCredentialsError's language-agnostic code, and the English texts of the other two, which come before any user
++// language is known). Habitica answers 401 for other refusals too ("Your session is outdated", chat spam, tasks of a
++// challenge that cannot be deleted …): those are no sign-in problem.
++const SIGNED_OUT_MESSAGES = ['Missing authentication headers.', 'There is no account that uses those credentials.'];
++
++// A Habitica API error as an action answer: signed_out only for the credential errors above, not_enough_gold for the
++// "Not Enough Gold" of buying a reward (normally caught before the call, see buyReward), anything else the API refused
++// failed with its message; without a response the backend did not answer.
++export function apiError (e) {
++  const response = e && e.response ? e.response : undefined;
++  const data = response && response.data ? response.data : {};
++  const message = data.message ? data.message : (e && e.message ? e.message : String(e));
++  if (response && response.status === 401) {
++    if (data.error === 'invalid_credentials' || SIGNED_OUT_MESSAGES.indexOf(String(message)) >= 0) {
++      return { error: { code: 'signed_out', message: SIGNED_OUT } };
++    }
++    if (/not\s+enough\s+gold/i.test(String(message))) return { error: { code: 'not_enough_gold', message } };
++  }
++  if (response) return { error: { code: 'failed', message } };
++  return { error: { code: 'unavailable', message: `Habitica did not answer: ${message}` } };
++}
++
++// A task as an action's answer: id, type, text and what differs by type.
++function summarize (task) {
++  const t = { id: task._id, type: task.type, text: task.text };
++  if (task.notes) t.notes = task.notes;
++  if (task.type === 'reward') {
++    t.cost = round2(task.value);
++  } else {
++    t.difficulty = DIFFICULTY_BY_PRIORITY[task.priority] || 'easy';
++    if (task.completed !== undefined) t.completed = Boolean(task.completed);
++    if (Array.isArray(task.checklist)) t.checklistItems = task.checklist.length;
++  }
++  return t;
++}
++
++// The handlers. api(method, url, body) answers like axios ({ data } of the v4 envelope's inner data); isSignedIn()
++// says whether a user is logged in in this window; refresh() makes this window show what changed.
++export function makeHandlers ({ api, isSignedIn, refresh }) {
++  const refreshUi = refresh || (async () => {});
++
++  async function run (job) {
++    try {
++      if (!isSignedIn()) {
++        return { error: { code: 'signed_out', message: SIGNED_OUT } };
++      }
++      return { ok: true, output: await job() };
++    } catch (e) {
++      if (e && e.actionError) return { error: { code: e.code, message: e.message } };
++      return apiError(e);
++    }
++  }
++
++  async function rawTasks (pluralType) {
++    const r = await api('get', `/api/v4/tasks/user?type=${pluralType}`);
++    return r.data;
++  }
++
++  // All the user's tasks (completed to-dos included when withCompleted), deduplicated by id.
++  async function allTasks (withCompleted) {
++    const types = TYPES.map(t => PLURAL[t]);
++    if (withCompleted) types.push('completedTodos');
++    const seen = new Set();
++    const all = [];
++    for (const list of await Promise.all(types.map(rawTasks))) {
++      for (const task of list) {
++        if (!seen.has(task._id)) {
++          seen.add(task._id);
++          all.push(task);
++        }
++      }
++    }
++    return all;
++  }
++
++  // One task by its id, or by its exact text (case does not matter); anything not found is an error, and several hits
++  // are reported instead of guessing which one was meant.
++  async function findTask (ref) {
++    const id = String(ref === undefined || ref === null ? '' : ref).trim();
++    if (!id) throw bad('invalid', 'task is required: a task id, or the exact name of one task');
++    const all = await allTasks(true);
++    const byId = all.filter(t => t._id === id);
++    const matches = byId.length > 0 ? byId : all.filter(t => String(t.text || '').trim().toLowerCase() === id.toLowerCase());
++    if (matches.length === 0) throw bad('not_found', `"${id}" matches no task of the signed-in user; call list_tasks to see them`);
++    if (matches.length > 1) {
++      throw bad('ambiguous', `"${id}" matches ${matches.length} tasks (${matches.map(t => `${t._id} "${t.text}"`).join(', ')}); pass the id of the one you mean`);
++    }
++    return matches[0];
++  }
++
++  async function createTask (args) {
++    const type = args.type;
++    if (TYPES.indexOf(type) < 0) throw bad('invalid', `type must be one of ${TYPES.join(', ')}`);
++    const text = String(args.text === undefined ? '' : args.text).trim();
++    if (!text) throw bad('invalid', 'text is required: the name of the task');
++    const body = { type, text };
++    const notes = String(args.notes === undefined ? '' : args.notes).trim();
++    if (notes) body.notes = notes;
++    if (type === 'reward') {
++      const cost = args.cost === undefined ? 10 : args.cost;
++      if (typeof cost !== 'number' || !isFinite(cost) || cost < 0) {
++        throw bad('invalid', 'cost must be a number of gold, 0 or more');
++      }
++      body.value = cost;
++    } else {
++      const difficulty = args.difficulty === undefined ? 'easy' : args.difficulty;
++      if (DIFFICULTY[difficulty] === undefined) {
++        throw bad('invalid', `difficulty must be one of ${Object.keys(DIFFICULTY).join(', ')} (default easy); a reward takes cost instead`);
++      }
++      body.priority = DIFFICULTY[difficulty];
++    }
++    const r = await api('post', '/api/v4/tasks/user', body);
++    await refreshUi();
++    return { task: summarize(r.data) };
++  }
++
++  async function listTasks (args) {
++    const withCompleted = args.includeCompleted === true;
++    let types;
++    if (args.type !== undefined) {
++      if (TYPES.indexOf(args.type) < 0) throw bad('invalid', `type must be one of ${TYPES.join(', ')}`);
++      types = [PLURAL[args.type]];
++      if (withCompleted && args.type === 'todo') types.push('completedTodos');
++    } else {
++      types = TYPES.map(t => PLURAL[t]);
++      if (withCompleted) types.push('completedTodos');
++    }
++    const seen = new Set();
++    const tasks = [];
++    for (const list of await Promise.all(types.map(rawTasks))) {
++      for (const task of list) {
++        if (!seen.has(task._id)) {
++          seen.add(task._id);
++          tasks.push(summarize(task));
++        }
++      }
++    }
++    return { tasks };
++  }
++
++  async function scoreTask (args) {
++    const direction = args.direction === undefined ? 'up' : args.direction;
++    if (direction !== 'up' && direction !== 'down') {
++      throw bad('invalid', 'direction must be "up" (check, do, complete) or "down" (undo, minus)');
++    }
++    const task = await findTask(args.task);
++    if (task.type === 'reward') throw bad('invalid', `"${task.text}" is a reward: use buy_reward.`);
++    if (task.type === 'habit' && direction === 'down' && !task.down) {
++      throw bad('invalid', `the habit "${task.text}" has no minus side`);
++    }
++    // Checking a done to-do or daily again, or unchecking an open one, the API refuses with a 401 ("Your session is
++    // outdated"), which the window would also show as an error: answered here instead, without the call.
++    if ((task.type === 'todo' || task.type === 'daily') && Boolean(task.completed) === (direction === 'up')) {
++      throw bad('invalid', direction === 'up'
++        ? `"${task.text}" is already completed; direction "down" makes it open again`
++        : `"${task.text}" is not completed; direction "up" completes it`);
++    }
++    const r = await api('post', `/api/v4/tasks/${task._id}/score/${direction}`);
++    await refreshUi();
++    const s = r.data;
++    // The task as it is now: a to-do or daily scored up is done, scored down it is open again.
++    const scored = summarize(task);
++    if (task.type === 'todo' || task.type === 'daily') scored.completed = direction === 'up';
++    return {
++      direction,
++      task: scored,
++      stats: { gold: round2(s.gp), exp: round2(s.exp), hp: round2(s.hp), mana: round2(s.mp), level: s.lvl },
++    };
++  }
++
++  async function buyReward (args) {
++    const task = await findTask(args.reward);
++    if (task.type !== 'reward') throw bad('invalid', `"${task.text}" is a ${task.type}, not a reward; list_tasks with type "reward" lists the rewards`);
++    // Scoring a reward "up" buys it. Without enough gold the API answers 401 "Not Enough Gold" (in the user's
++    // language), which the window would show as an error too: checked first.
++    const gold = ((await api('get', '/api/v4/user')).data.stats || {}).gp;
++    if (typeof gold === 'number' && gold < task.value) {
++      throw bad('not_enough_gold', `Not enough gold: "${task.text}" costs ${round2(task.value)}, the user has ${round2(gold)}`);
++    }
++    const r = await api('post', `/api/v4/tasks/${task._id}/score/up`);
++    await refreshUi();
++    return { reward: task.text, cost: round2(task.value), gold: round2(r.data.gp) };
++  }
++
++  async function getStats () {
++    const u = (await api('get', '/api/v4/user')).data;
++    const s = u.stats || {};
++    const username = u.auth && u.auth.local ? u.auth.local.username : undefined;
++    return {
++      username,
++      displayName: (u.profile && u.profile.name) || username,
++      level: s.lvl,
++      class: s.class,
++      hp: round2(s.hp),
++      maxHp: s.maxHealth,
++      exp: round2(s.exp),
++      expToNextLevel: s.toNextLevel,
++      mana: round2(s.mp),
++      maxMana: s.maxMP,
++      gold: round2(s.gp),
++      inParty: Boolean(u.party && u.party._id),
++    };
++  }
++
++  async function partyId () {
++    const u = (await api('get', '/api/v4/user')).data;
++    const id = u.party && u.party._id;
++    if (!id) {
++      throw bad('no_party', 'the signed-in user is not in a party yet; create one in the Habitica window (Social > Party) or accept an invitation first');
++    }
++    return id;
++  }
++
++  async function readPartyChat (args) {
++    const id = await partyId();
++    const r = await api('get', `/api/v4/groups/${id}/chat`);
++    const messages = (r.data || []).map(m => ({ from: m.user, text: m.text, timestamp: millis(m.timestamp) }));
++    const limit = typeof args.limit === 'number' && args.limit > 0 ? Math.floor(args.limit) : undefined;
++    return { messages: limit === undefined ? messages : messages.slice(0, limit) };
++  }
++
++  async function postPartyChat (args) {
++    const message = String(args.message === undefined ? '' : args.message).trim();
++    if (!message) throw bad('invalid', 'message is required: the text to post');
++    const id = await partyId();
++    const r = await api('post', `/api/v4/groups/${id}/chat`, { message });
++    await refreshUi();
++    // With a mention the API returns the whole chat instead of the new message; the new one leads it.
++    const m = (r.data && (r.data.message || (r.data.chat && r.data.chat[0]))) || {};
++    return { id: m.id, text: m.text, timestamp: millis(m.timestamp) };
++  }
++
++  async function deleteTask (args) {
++    const task = await findTask(args.task);
++    await api('delete', `/api/v4/tasks/${task._id}`);
++    await refreshUi();
++    return { deleted: { id: task._id, text: task.text } };
++  }
++
++  return {
++    list_tasks: args => run(() => listTasks(args || {})),
++    create_task: args => run(() => createTask(args || {})),
++    score_task: args => run(() => scoreTask(args || {})),
++    buy_reward: args => run(() => buyReward(args || {})),
++    get_stats: () => run(getStats),
++    read_party_chat: args => run(() => readPartyChat(args || {})),
++    post_party_chat: args => run(() => postPartyChat(args || {})),
++    delete_task: args => run(() => deleteTask(args || {})),
++  };
++}
++
++// What main.js calls: answers the actions on this window's page. The module name goes through a variable so the build
++// (vite) leaves the import to the runtime (the same trick as the external-links dialog); where acde:actions does not
++// exist (a plain browser, the unit tests) the import rejects and nothing is registered.
++export async function registerDopameActions (deps) {
++  const moduleName = 'acde:actions';
++  const { actions } = await import(/* @vite-ignore */ moduleName);
++  const handlers = makeHandlers(deps);
++  for (const name of ACTION_NAMES) {
++    actions.handle(name, args => handlers[name](args));
++  }
++  return true;
++}
+diff --git a/website/client/src/main.js b/website/client/src/main.js
+index 03b5b29..9c568ac 100644
+--- a/website/client/src/main.js
++++ b/website/client/src/main.js
+@@ -17,6 +17,8 @@ import StoreModule from './libs/store';
+ import './filters/registerGlobals';
+ import i18n from './libs/i18n';
+ import { isPageRuntime, installEnterKeypress } from './libs/pageRuntime';
++import { LOCALSTORAGE_AUTH_KEY } from './libs/auth';
++import { registerDopameActions } from './libs/acdeActions';
+ 
+ const IS_PRODUCTION = import.meta.env.NODE_ENV === 'production'; // eslint-disable-line no-process-env
+ 
+@@ -73,3 +75,25 @@ window.externalLink = url => {
+ 
+ // After the Enter keypress above (installEnterKeypress), which it relies on.
+ installImplicitSubmissionRules();
++
++// The app actions (acde.config.jsonc "actions"), answered in every window: each handler calls Habitica's own API as
++// the user signed in in this window (axios keeps the session's x-api-user / x-api-key headers) and refreshes this
++// window's data, so what an action changes shows here at once. Outside the Dopame OS runtime (a browser) it resolves
++// to nothing. See src/libs/acdeActions.js.
++registerDopameActions({
++  api: (method, url, body) => axios
++    .request({ method, url, data: body })
++    .then(response => ({ data: response.data.data })),
++  isSignedIn () {
++    try {
++      const settings = JSON.parse(localStorage.getItem(LOCALSTORAGE_AUTH_KEY) ?? 'null');
++      return Boolean(settings && settings.auth && settings.auth.apiId && settings.auth.apiToken);
++    } catch {
++      return false;
++    }
++  },
++  async refresh () {
++    await store.dispatch('user:fetch', { forceLoad: true });
++    await store.dispatch('tasks:fetchUserTasks', { forceLoad: true });
++  },
++}).catch(() => {});
+-- 
+2.53.0
+

@@ -1,8 +1,11 @@
 // The page shown instead of Habitica while no usable MongoDB is found. Every GET returns it; POST /__setup/retry
 // probes again (optionally with a URI typed by the user) and answers { ok, reasonZh, reasonEn, detail }.
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { notRunningActionsScript, SETUP_NOT_RUNNING } from './actions';
 import template from '../setup/index.html' with { type: 'text' };
 import type { FailureReason, ProbeResult } from './mongo';
+import { dataDir } from './paths';
 
 const REASONS: Record<FailureReason, { zh: string; en: string }> = {
   unreachable: { zh: '连不上 MongoDB：没有安装，或者没有启动。', en: 'MongoDB is not reachable: not installed, or not running.' },
@@ -23,17 +26,52 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 }
 
+// A path as one shell word, for the copy-paste commands (a home directory with a space must not split the command).
+export function shellQuote(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
 // Never echo a password back into the page or the log.
 export function redact(s: string): string {
   return s.replace(/(mongodb(?:\+srv)?:\/\/)[^@/\s]*@/g, '$1***@');
 }
 
-export function renderSetup(result: ProbeResult): string {
+// True in a network namespace with no interface but lo: the Dopame OS window sandbox (acdes `network: proxy`). There
+// the system's 127.0.0.1:27017 and /tmp/mongodb-27017.sock are out of reach even when mongod runs.
+export function inSandbox(netDev = readNetDev()): boolean {
+  if (!netDev) return false;
+  const names = netDev.split('\n').slice(2).map(l => l.split(':')[0].trim()).filter(Boolean);
+  return names.length > 0 && names.every(n => n === 'lo');
+}
+
+function readNetDev(): string | undefined {
+  try {
+    return readFileSync('/proc/net/dev', 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+const SANDBOX_ZH = '本窗口运行在 Dopame OS 的应用沙箱里：即使 mongod 正在运行，沙箱也连不到系统的 127.0.0.1:27017 和 /tmp/mongodb-27017.sock。'
+  + '请按下面「怎么启动（Dopame OS）」重新启动 mongod，让它把套接字建在本应用的数据目录里；本页每 3 秒自动重试。';
+const SANDBOX_EN = 'This window runs in a Dopame OS app sandbox: even with mongod running, the sandbox cannot reach the system\'s '
+  + '127.0.0.1:27017 or /tmp/mongodb-27017.sock. Restart mongod as shown under "How to start it (Dopame OS)" so it puts its '
+  + 'socket in this app\'s data directory; this page retries every 3 seconds.';
+
+// dir: the app's data directory, where the page tells the user to put mongod's socket (--unixSocketPrefix).
+export function renderSetup(result: ProbeResult, dir = dataDir(), sandboxed = inSandbox()): string {
   const reason = result.ok ? null : REASONS[result.reason];
+  const why = sandboxed && !result.ok && result.reason === 'unreachable';
   return template
+    .replaceAll('{{SANDBOX_ZH}}', () => (why ? `<br><span class="sandbox">${escapeHtml(SANDBOX_ZH)}</span>` : ''))
+    .replaceAll('{{SANDBOX_EN}}', () => (why ? `<br><span class="sandbox">${escapeHtml(SANDBOX_EN)}</span>` : ''))
+    .replaceAll('{{DATA_DIR_SH}}', () => escapeHtml(shellQuote(dir)))
+    .replaceAll('{{DATA_DIR}}', () => escapeHtml(dir))
     .replaceAll('{{REASON_ZH}}', () => escapeHtml(reason?.zh ?? ''))
     .replaceAll('{{REASON_EN}}', () => escapeHtml(reason?.en ?? ''))
-    .replaceAll('{{DETAIL}}', () => escapeHtml(result.ok ? '' : redact(result.detail)));
+    .replaceAll('{{DETAIL}}', () => escapeHtml(result.ok ? '' : redact(result.detail)))
+    // While this page shows, the app's actions (acde.config.jsonc) answer with a clean error instead of no_handler.
+    .replaceAll('{{ACTIONS_SCRIPT}}', () => notRunningActionsScript(SETUP_NOT_RUNNING));
 }
 
 function readBody(req: IncomingMessage): Promise<string> {

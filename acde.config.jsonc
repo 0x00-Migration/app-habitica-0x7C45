@@ -22,9 +22,14 @@
   // backend per reload, and src/backend/shutdown.ts makes that SIGTERM clean. backend.files: what the built upstream server reads
   // at run time, from its __dirname/require paths (docs/superpowers/notes/2026-12-04-spike.md, "Task 7");
   // content_cache is generated in the data directory, the setup page is bundled into server.js.
+  // localPorts: the loopback ports the window's sandbox may reach on Dopame OS (acdes forwards 127.0.0.1:27017 in the
+  // sandbox to the system's 127.0.0.1:27017; acdes's run.md, backend.localPorts). Note: acdev 1.2.3-ces.7's build does
+  // not copy this field into the package manifest yet, so with that acdev the data-directory socket is the way in
+  // (README, "服务").
   "backend": {
     "entry": "src/server.ts",
     "lifetime": "app",
+    "localPorts": [27017],
     "files": [
       "upstream/package.json",
       "upstream/node_modules",
@@ -33,7 +38,9 @@
       "upstream/website/common/transpiled-babel",
       "upstream/website/common/locales",
       "upstream/i18n_cache",
-      "upstream/website/client/dist/index.html"
+      "upstream/website/client/dist/index.html",
+      // the actions' page-side handlers (patch 0022) as source: the starting page answers with them while Habitica starts
+      "upstream/website/client/src/libs/acdeActions.js"
     ]
   },
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
@@ -51,5 +58,227 @@
   // requests: the private requests the app accepts (another app calls open('habitica', { kind: '<name>' }));
   // schemes: the URL schemes whose links it opens (lower case, without the colon).
   "requests": [],
-  "schemes": []
+  "schemes": [],
+  // actions: what the Dopame system agent (总管) and other agents can ask of the app, answered by the page
+  // (patch 0022: website/client/src/libs/acdeActions.js, registered from the client's main.js) with Habitica's own
+  // API as the user signed in in the app's windows — no authentication of its own; nobody signed in: signed_out, and
+  // while Habitica waits for MongoDB (setup page) or lost it (offline page) every action answers habitica_not_running.
+  // test/actions.test.ts keeps the declarations, the handlers and src/backend/actions.ts in step.
+  "actions": [
+    {
+      // readOnly
+      "name": "get_stats",
+      "description": "Who is signed in to Habitica in this app: username, display name, level, class, hit points, experience, mana, gold and whether the user is in a party. Refused with signed_out when nobody is signed in.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "username": { "type": ["string", "null"] },
+          "displayName": { "type": ["string", "null"] },
+          "level": { "type": "integer" },
+          "class": { "type": "string" },
+          "hp": { "type": "number" },
+          "maxHp": { "type": "number" },
+          "exp": { "type": "number" },
+          "expToNextLevel": { "type": "number" },
+          "mana": { "type": "number" },
+          "maxMana": { "type": "number" },
+          "gold": { "type": "number" },
+          "inParty": { "type": "boolean" }
+        }
+      },
+      "annotations": { "readOnly": true }
+    },
+    {
+      // readOnly
+      "name": "list_tasks",
+      "description": "Lists the signed-in user's tasks: habits, dailies, to-dos and rewards, each with id, name, difficulty and (per type) completion or cost. Completed to-dos are left out unless includeCompleted is true. type narrows it to one kind.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": { "enum": ["habit", "daily", "todo", "reward"], "description": "One kind of task; all kinds when omitted" },
+          "includeCompleted": { "type": "boolean", "description": "Include completed to-dos too (with completed: true)" }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "enum": ["habit", "daily", "todo", "reward"] },
+                "text": { "type": "string" },
+                "notes": { "type": "string" },
+                "difficulty": { "enum": ["trivial", "easy", "medium", "hard"] },
+                "completed": { "type": "boolean" },
+                "checklistItems": { "type": "integer" },
+                "cost": { "type": "number" }
+              }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "create_task",
+      "description": "Creates a task for the signed-in user: a habit, daily, to-do (text, notes, difficulty: trivial/easy/medium/hard, default easy) or a custom reward (cost in gold, default 10). Returns the task with its id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": { "enum": ["habit", "daily", "todo", "reward"] },
+          "text": { "type": "string", "description": "The task's name" },
+          "notes": { "type": "string", "description": "A note on the task (optional)" },
+          "difficulty": { "enum": ["trivial", "easy", "medium", "hard"], "description": "How hard it is (default easy); rewards take cost instead" },
+          "cost": { "type": "number", "description": "The reward's price in gold, 0 or more (default 10); only for a reward" }
+        },
+        "required": ["type", "text"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "enum": ["habit", "daily", "todo", "reward"] },
+              "text": { "type": "string" },
+              "notes": { "type": "string" },
+              "difficulty": { "enum": ["trivial", "easy", "medium", "hard"] },
+              "completed": { "type": "boolean" },
+              "checklistItems": { "type": "integer" },
+              "cost": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "score_task",
+      "description": "Scores a task: check off a to-do (up completes it, down reopens it), mark a daily done, or reward a habit (up its plus side, down its minus side). Moves the user's stats by what the task gives. The task is found by id, or by its exact name (case does not matter).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": { "type": "string", "description": "The task's id, or its exact name" },
+          "direction": { "enum": ["up", "down"], "description": "up: check, do or complete; down: undo or minus. Default up" }
+        },
+        "required": ["task"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": { "enum": ["up", "down"] },
+          "task": { "type": "object", "description": "The scored task: id, type, text, and difficulty or completion" },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "gold": { "type": "number" },
+              "exp": { "type": "number" },
+              "hp": { "type": "number" },
+              "mana": { "type": "number" },
+              "level": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "buy_reward",
+      "description": "Buys the signed-in user a custom reward, spending its cost in gold. The reward is found by id, or by its exact name. Refused with not_enough_gold when the gold does not cover it (nothing is spent).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward": { "type": "string", "description": "The reward's id, or its exact name" }
+        },
+        "required": ["reward"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "reward": { "type": "string" },
+          "cost": { "type": "number" },
+          "gold": { "type": "number", "description": "The gold left after the purchase" }
+        }
+      }
+    },
+    {
+      // readOnly
+      "name": "read_party_chat",
+      "description": "Reads the chat of the signed-in user's party, newest first (who wrote each message, its text and time). Refused with no_party while the user is not in a party.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "integer", "description": "At most this many messages, newest first" }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": { "type": "string" },
+                "text": { "type": "string" },
+                "timestamp": { "type": ["number", "null"] }
+              }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "post_party_chat",
+      "description": "Posts a message to the chat of the signed-in user's party as the signed-in user. Refused with no_party while the user is not in a party.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": { "type": "string", "description": "The message to post" }
+        },
+        "required": ["message"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "text": { "type": "string" },
+          "timestamp": { "type": ["number", "null"] }
+        }
+      }
+    },
+    {
+      // destructive
+      "name": "delete_task",
+      "description": "Deletes one of the signed-in user's tasks, gone for good (no undo). The task is found by id, or by its exact name; for safety pass the id when the name is not unique.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": { "type": "string", "description": "The task's id, or its exact name" }
+        },
+        "required": ["task"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "object",
+            "properties": { "id": { "type": "string" }, "text": { "type": "string" } }
+          }
+        }
+      },
+      "annotations": { "destructive": true }
+    }
+  ]
 }

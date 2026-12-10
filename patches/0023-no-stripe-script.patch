@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 0x7C45 <w672833109@gmail.com>
+Date: Thu, 10 Dec 2026 18:15:00 +0800
+Subject: [PATCH] No Stripe script
+
+The client loads https://js.stripe.com/v3/ on every page (libs/payments.js
+setup(), called from user-main.vue and groupPlans.vue). There is nothing to
+pay for in this app: patch 0008 hides every way to pay, and Stripe is only
+used once one of those is clicked (redirectToStripe). So the script is not
+loaded: no request to a third party from every page, and no more of what its
+hidden iframe did in the Dopame OS guest, an "unhandled rejection: null" in
+the app's log ([habitica#2/iframe-1]).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ website/client/src/libs/payments.js | 8 +++-----
+ 1 file changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/website/client/src/libs/payments.js b/website/client/src/libs/payments.js
+index f360e93..feaf16a 100644
+--- a/website/client/src/libs/payments.js
++++ b/website/client/src/libs/payments.js
+@@ -1,7 +1,5 @@
++// Dopame OS: no payments here (patch 0008 hides every way to pay), so Stripe's script is not loaded. It would only
++// reach a third party (https://js.stripe.com) from every page, and in the page runtime its hidden iframe reports
++// unhandled promise rejections in the app's log.
+ export function setup () { // eslint-disable-line import/prefer-default-export
+-  const stripeScript = document.createElement('script');
+-  const firstScript = document.getElementsByTagName('script')[0];
+-  stripeScript.async = true;
+-  stripeScript.src = 'https://js.stripe.com/v3/';
+-  firstScript.parentNode.insertBefore(stripeScript, firstScript);
+ }
+-- 
+2.53.0
+

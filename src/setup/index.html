@@ -11,6 +11,7 @@
   h1 { color: var(--accent); font-size: 1.5rem; margin: 0 0 0.5rem; }
   h2 { font-size: 1.1rem; margin: 1.5rem 0 0.25rem; }
   .problem { border-left: 4px solid #d9534f; background: var(--box); padding: 0.6rem 0.9rem; border-radius: 4px; }
+  .sandbox { display: inline-block; margin-top: 0.3rem; }
   .detail { color: var(--muted); font-size: 0.85rem; word-break: break-word; }
   pre { background: var(--box); padding: 0.6rem 0.8rem; border-radius: 4px; overflow-x: auto; font-size: 0.85rem; }
   code { font-family: ui-monospace, "DejaVu Sans Mono", monospace; }
@@ -29,18 +30,30 @@
 <main>
   <section lang="zh-CN">
     <h1>Habitica 还不能启动：需要 MongoDB</h1>
-    <p class="problem"><strong>{{REASON_ZH}}</strong><br><span class="detail">{{DETAIL}}</span></p>
+    <p class="problem"><strong>{{REASON_ZH}}</strong>{{SANDBOX_ZH}}<br><span class="detail">{{DETAIL}}</span></p>
 
     <h2>需要什么</h2>
     <p>Habitica 把数据存在 <strong>MongoDB 7.0</strong> 里，而且 MongoDB 必须以<strong>单节点副本集</strong>运行（建立队伍、每日结算要用事务）。
-      本应用依次尝试：设置里保存的地址 → <code>/tmp/mongodb-27017.sock</code> → <code>mongodb://127.0.0.1:27017</code>。</p>
+      本应用依次尝试：设置里保存的地址 → <code>{{DATA_DIR}}/mongodb-27017.sock</code> → <code>/tmp/mongodb-27017.sock</code> →
+      <code>mongodb://127.0.0.1:27017</code>。</p>
 
-    <h2>怎么启动</h2>
+    <h2>怎么启动（Dopame OS）</h2>
+    <p>Dopame OS 上每个应用窗口运行在自己的沙箱里，连不到系统的 <code>127.0.0.1:27017</code> 和 <code>/tmp</code>，
+      只看得到本应用的数据目录。所以让 mongod 把套接字建在这个目录里（<code>--unixSocketPrefix</code>）。已经有 mongod 在运行的话，
+      先停掉它（例如 <code>pkill -x mongod</code>，或它的服务 <code>sudo systemctl stop mongod</code>），再用下面的命令以你自己的用户启动，
+      数据放在新的 <code>~/mongo-data</code>（系统服务的数据目录属于服务的用户，不要拿来用；原来的 mongod 是你自己启动的，可以换成它的
+      <code>--dbpath</code> 沿用原来的数据）：</p>
+    <pre><code>mkdir -p ~/mongo-data
+mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127.0.0.1 --port 27017 --unixSocketPrefix {{DATA_DIR_SH}}</code></pre>
+    <p>mongod 要用打开本应用的同一个用户运行（套接字只允许它自己连）。不用手动初始化副本集：以 <code>--replSet</code>
+      启动但还没初始化的 MongoDB，本应用连上时会自动初始化。</p>
+
+    <h2>其他系统（不在沙箱里运行时）</h2>
     <p>用 Docker：</p>
     <pre><code>docker run -d --name mongo -p 127.0.0.1:27017:27017 -v mongo-data:/data/db mongo:7.0 --replSet rs</code></pre>
     <p>或者直接运行 mongod（数据目录自选）：</p>
     <pre><code>mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127.0.0.1 --port 27017</code></pre>
-    <p>然后初始化副本集（只需一次）。以 <code>--replSet</code> 启动但还没初始化的 MongoDB，本应用连上时会自动初始化；也可以手动执行：</p>
+    <p>想手动初始化副本集（只需一次）：</p>
     <pre><code>mongosh --eval 'rs.initiate({ _id: "rs", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'</code></pre>
     <p>启动好之后点「重试」。如果 MongoDB 在别的地址或需要用户名密码，在下面填完整的连接地址（包含数据库名，例如 <code>/habitica</code>）。</p>
   </section>
@@ -58,20 +71,31 @@
 
   <section lang="en">
     <h1>Habitica cannot start yet: MongoDB needed</h1>
-    <p class="problem"><strong>{{REASON_EN}}</strong><br><span class="detail">{{DETAIL}}</span></p>
+    <p class="problem"><strong>{{REASON_EN}}</strong>{{SANDBOX_EN}}<br><span class="detail">{{DETAIL}}</span></p>
 
     <h2>What is needed</h2>
     <p>Habitica keeps its data in <strong>MongoDB 7.0</strong>, and MongoDB must run as a <strong>single-node replica set</strong>
       (parties and the daily cron use transactions). This app tries, in order: the address saved in its settings →
-      <code>/tmp/mongodb-27017.sock</code> → <code>mongodb://127.0.0.1:27017</code>.</p>
+      <code>{{DATA_DIR}}/mongodb-27017.sock</code> → <code>/tmp/mongodb-27017.sock</code> → <code>mongodb://127.0.0.1:27017</code>.</p>
 
-    <h2>How to start it</h2>
+    <h2>How to start it (Dopame OS)</h2>
+    <p>On Dopame OS every app window runs in a sandbox of its own that cannot reach the system's <code>127.0.0.1:27017</code>
+      or <code>/tmp</code>; it sees only this app's data directory. So have mongod put its socket there
+      (<code>--unixSocketPrefix</code>). If a mongod is already running, stop it first (for example <code>pkill -x mongod</code>, or its
+      service: <code>sudo systemctl stop mongod</code>), then start one as your own user with the command below and a new
+      <code>~/mongo-data</code> (a system service's data directory belongs to the service's user: don't use it; if the old mongod was
+      your own, its <code>--dbpath</code> keeps its data):</p>
+    <pre><code>mkdir -p ~/mongo-data
+mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127.0.0.1 --port 27017 --unixSocketPrefix {{DATA_DIR_SH}}</code></pre>
+    <p>Run mongod as the same user that opens this app (only that user may connect to the socket). No need to initiate
+      the replica set: a MongoDB started with <code>--replSet</code> but not yet initiated is initiated by this app when it connects.</p>
+
+    <h2>Other systems (not sandboxed)</h2>
     <p>With Docker:</p>
     <pre><code>docker run -d --name mongo -p 127.0.0.1:27017:27017 -v mongo-data:/data/db mongo:7.0 --replSet rs</code></pre>
     <p>Or run mongod directly (pick any data directory):</p>
     <pre><code>mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127.0.0.1 --port 27017</code></pre>
-    <p>Then initiate the replica set (once). A MongoDB started with <code>--replSet</code> but not yet initiated is
-      initiated by this app automatically when it connects; to do it by hand:</p>
+    <p>To initiate the replica set by hand (once):</p>
     <pre><code>mongosh --eval 'rs.initiate({ _id: "rs", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'</code></pre>
     <p>When it is running, press "Retry". If MongoDB is elsewhere or needs a user name and password, enter the full
       connection URI above (including the database name, e.g. <code>/habitica</code>).</p>
@@ -83,32 +107,60 @@
   const status = document.getElementById('status');
   const say = (zh, en) => { status.textContent = zh + ' / ' + en; };
 
-  // After a successful retry this backend hands its port to Habitica: wait until Habitica answers, then reload.
+  // After a successful retry this backend hands its port to Habitica: wait until Habitica answers, then load the page
+  // again. location.replace(), not location.reload(): on Dopame OS a reload restarts the window's backend.
+  // A retry's answer: the setup server's { ok, … }, or null when something else answered. That is Habitica already
+  // running in this backend (on a desktop where windows share one backend, another window's retry started it): Habitica
+  // does not know /__setup/retry (404), so this page just moves on to it.
+  async function retry(body) {
+    const r = await fetch('/__setup/retry', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    const result = await r.json().catch(() => null);
+    return result && typeof result.ok === 'boolean' ? result : null;
+  }
+
   async function waitForHabitica() {
     for (let i = 0; i < 120; i += 1) {
       await new Promise(r => setTimeout(r, 500));
       try {
         const r = await fetch('/api/v4/status', { cache: 'no-store' });
-        if ((r.headers.get('content-type') || '').includes('json')) { location.reload(); return; }
+        if ((r.headers.get('content-type') || '').includes('json')) { location.replace(location.href.split('#')[0]); return; }
       } catch (e) { /* Habitica still starting */ }
     }
     say('Habitica 启动时间过长，请稍后手动重新打开窗口。', 'Habitica is taking long to start; reopen the window later.');
     button.disabled = false;
   }
 
+  // Retry by itself every 3 s (all the known addresses, not a typed one) until MongoDB answers, so starting mongod is
+  // enough; a retry the user started is not interrupted.
+  let userBusy = false;
+  let recovered = false;
+  async function autoRetry() {
+    if (recovered) return;
+    if (userBusy) { setTimeout(autoRetry, 3000); return; }
+    try {
+      const result = await retry('{}');
+      if ((!result || result.ok) && !recovered) {
+        recovered = true;
+        button.disabled = true;
+        say('已连接，正在启动 Habitica…', 'Connected, starting Habitica…');
+        waitForHabitica();
+        return;
+      }
+    } catch (e) { /* try again later */ }
+    setTimeout(autoRetry, 3000);
+  }
+  setTimeout(autoRetry, 3000);
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    userBusy = true;
     button.disabled = true;
     say('正在连接 MongoDB…', 'Connecting to MongoDB…');
     const uri = document.getElementById('mongo-uri').value.trim();
     try {
-      const r = await fetch('/__setup/retry', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(uri ? { uri } : {}),
-      });
-      const result = await r.json();
-      if (result.ok) {
+      const result = await retry(JSON.stringify(uri ? { uri } : {}));
+      if (!result || result.ok) {
+        recovered = true;
         say('已连接，正在启动 Habitica…', 'Connected, starting Habitica…');
         waitForHabitica();
         return;
@@ -117,8 +169,10 @@
     } catch (e) {
       say('请求失败，请再试一次。', 'Request failed, try again.');
     }
+    userBusy = false;
     button.disabled = false;
   });
 </script>
+{{ACTIONS_SCRIPT}}
 </body>
 </html>

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  candidateUris, findMongo, normalizeUri, probe, retryMongo, withDefaultDb, withDirectConnection, withSelectionTimeout,
+  candidateUris, dataDirSocketUri, findMongo, normalizeUri, probe, retryMongo, withDefaultDb, withDirectConnection, withSelectionTimeout,
 } from '../src/backend/mongo';
 import { loadSettings } from '../src/backend/state';
 
@@ -36,6 +36,14 @@ describe('candidateUris', () => {
     expect(candidateUris({ mongoUri: 'mongodb://db.example:27017/mine?authSource=admin&directConnection=true' }))
       .toEqual(['mongodb://db.example:27017/mine?authSource=admin&directConnection=true', SOCKET_URI, TCP_URI]);
     expect(candidateUris({})).toEqual([SOCKET_URI, TCP_URI]);
+  });
+
+  test('with the data directory its socket comes right after the saved address', () => {
+    const inDir = 'mongodb://%2Fhome%2Ft%2F.local%2Fshare%2Facde%2Fapps%2Fhabitica%2Fmongodb-27017.sock/habitica?directConnection=true';
+    expect(dataDirSocketUri('/home/t/.local/share/acde/apps/habitica')).toBe(inDir);
+    expect(candidateUris({}, '/home/t/.local/share/acde/apps/habitica')).toEqual([inDir, SOCKET_URI, TCP_URI]);
+    expect(candidateUris({ mongoUri: 'mongodb://h:1/x' }, '/home/t/.local/share/acde/apps/habitica'))
+      .toEqual(['mongodb://h:1/x?directConnection=true', inDir, SOCKET_URI, TCP_URI]);
   });
 
   test('a settings uri without a database gets habitica', () => {

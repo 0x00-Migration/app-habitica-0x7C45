@@ -140,3 +140,97 @@ Recovery itself needed no fix: mongoose reconnects on its own and patch 0006 reo
   data was intact after every reopen.
 - Do not run `bun test` while the quality check runs: `test/mongo.test.ts` recreates the dev MongoDB container
   (uninitialized, then initialized again), which fails the end-to-end tests that are running.
+
+## Dopame OS guest (2026-12-10)
+
+`acdev vm` guest (Dopame OS image of 2026-12-09, NixOS with nix-ld, glibc 2.44, KVM; 8 GB, later 6 GB), acdev
+1.2.3-ces.7, package sent with `acdev push --session vm`. MongoDB 7.0 (official Linux tarball in `/opt/mongodb`) run as
+the desktop user `tester` exactly as README 「服务」 says: `mongod --replSet rs --dbpath ~/mongo-data --bind_ip 127.0.0.1
+--port 27017 --unixSocketPrefix ~/.local/share/acde/apps/habitica`. Driven with `acdev open/inspect/act/eval/action
+--session vm`; timings from the guest journal (`journalctl -b`).
+
+**Sandbox.** Each window's backend runs restricted (`acdes-run-app::habitica:*.scope`, own network namespace with only
+`lo`, own `/tmp`): `127.0.0.1:27017` is refused and `/tmp/mongodb-27017.sock` is absent there even with mongod running.
+The socket in the app's data directory connects. The setup page names this when it applies (`guest-setup.png`).
+
+**Before the starting page (commit 5de838c + actions):** first open → `first frame 10327 ms after it was started`: the
+window stayed off the screen while upstream's server.js loaded (7.2 s of blocked event loop after the MongoDB probe).
+
+**After (this commit):**
+
+| Step | Result |
+|---|---|
+| open (warm guest) | starting page 0.8–2.0 s after the backend's start (`guest-starting.png`); Habitica listening 4.7–7.4 s after it; the page moves on by itself (`location.replace`, same backend) |
+| register (UI: email, password, username, terms) | navigation, no backend restart; avatar dialog → Finish (needs a scroll in the dialog on the 1280×720 screen) |
+| habit, daily, to-do, reward (quick add) | all four created; to-do checked: gold 0 → 1, exp 0 → 6; daily checked: exp 12; habit +: gold 3, exp 18 |
+| reward of 10 with 3 gold | refused, "Not Enough Gold", gold unchanged |
+| tag | tag created and put on the habit; the Tags filter shows only that habit |
+| party + chat | party created (transaction); "I agree" → message sent with ctrl+enter; listed by the API |
+| `location.reload()` | SIGTERM → `shut down cleanly` in 0.1 s → new backend → starting page 2.0 s after the reload → Habitica 7.8 s after it; one restart, no loop |
+| quit (window closed) | `shut down cleanly`, no backend process left |
+| reopen | starting page 2.0 s after the open, Habitica 9.1 s after it; still logged in, tasks, party and chat there |
+| guest rebooted, reopen | all data there (MongoDB on disk), still logged in |
+| log out / log in (UI) | navigations, no backend restart; ~2.4 s to the tasks page |
+| two windows | two backends (~265 MB each) on one database; the second window's party page shows the first one's message |
+| mongod stopped | open window: the new to-do is not saved (page log `AxiosError … 500`, backend `connect ENOENT …sock`, as README says); a new window shows the setup page with the sandbox note |
+| mongod started again | the setup page's retry found it ~10 s later (mongod's own start included), Habitica started in that same backend, the page moved on by itself; the open window worked again |
+
+**Actions** (`acdev action habitica … --session vm`, system agent in developer mode): `get_stats`, `list_tasks`,
+`create_task` (to-do, reward), `score_task` (up, then down: `completed` true / false, stats in the answer), `buy_reward`
+(bought; with 3 gold for 10 → `not_enough_gold`), `post_party_chat`, `read_party_chat` → `ok` with `untrusted: true`,
+audit rule 33 (`risk_kind: risky`; `readOnly` does not lower it for a third-party package). Unknown action →
+`no_action`; bad type → `invalid`; unknown task → `not_found`; signed out (UI log out) → `signed_out`. `delete_task`
+(`destructive`) → rule 34 `waiting_human`: the system confirm page asks; it was left to a person (not clicked by the
+agent). The window shows what the actions change (`guest-tasks.png`: the agent's to-do, Habitica's gold / exp notices,
+and the red "Not Enough Gold" of the API's refusal, which the review below removed by checking the gold first).
+
+**Found and fixed in the guest:** the 10 s blank window (starting page); `location.reload()` in our own pages
+(setup page after a retry, offline notice) restarted the backend on Dopame OS → `location.replace()`; `buy_reward`
+without enough gold answered axios's `ERR_BAD_REQUEST` instead of `not_enough_gold`; `score_task` reported the task's
+completion from before scoring; `post_party_chat` gave an ISO string timestamp (schema: number); Stripe's hidden iframe
+logged `unhandled rejection: null` (patch 0023 drops the script); a call that started the app answered `no_handler`
+(the Habitica page registered its handlers ~11 s after the call) → the starting page answers actions too.
+
+**After the pre-merge review** (build of 20:03, `acdev push`; the starting page's loop guard was changed after it and
+is covered by `test/starting-page.test.ts` and the quality check below): a call with no window open → `get_stats` `ok`
+9.1 s after the call (window 2.1 s after the backend's start, Habitica listening at 7.7 s, the starting page answered and
+then moved on); the same with mongod stopped → `habitica_not_running` in 5 s, then the window moved on to the setup page,
+which went on into Habitica by itself once mongod was started again. `score_task` on a done to-do → `invalid` "already
+completed" without calling the API; `buy_reward` short of gold → `not_enough_gold` "costs 10, the user has 5" without
+calling it; the window showed no red error notice for either (only the green experience notice of the scoring before).
+Journal since the build: upstream's `DeprecationWarning`s only.
+
+**Final code** (this commit; `acdev push` at 20:54 after the guest was rebooted, mongod started again the same way):
+open → starting page 1.3 s after the backend's start → Habitica listening at 5.7 s → tasks page 8 s after the open;
+`location.reload()` → `shut down cleanly` in 0.02 s, new backend 0.26 s after the reload, starting page at 0.8 s,
+tasks page ~4.5 s; window closed → `shut down cleanly`, backend `stopped`, no process left; reopened → tasks page 5 s
+after the open, still logged in, every to-do of the session there (also across the guest reboot). Journal since the
+reboot: upstream's `DeprecationWarning`s only. The Habitica window was closed afterwards.
+
+**Quality check on the final code** (host, acdev 1.2.3-ces.7, 20:37–20:50), verbatim summary:
+
+```
+PASS  pass 1: acdev test: 11 tests in 1 file: 11 passed, 0 failed (385 s)
+PASS  pass 1: no unhandled/uncaught/Error: line in the backend logs of 12 app sessions
+PASS  pass 1: no page error in the logs of 12 app sessions
+PASS  pass 2: acdev test: 11 tests in 1 file: 11 passed, 0 failed (343 s)
+PASS  pass 2: no unhandled/uncaught/Error: line in the backend logs of 12 app sessions
+PASS  pass 2: no page error in the logs of 12 app sessions
+PASS  stability: acdev test: 3 tests in 1 file: 3 passed, 0 failed (101 s)
+PASS  stability: no unhandled/uncaught line in the backend logs (MongoDB errors while it was stopped are expected: 2 lines)
+PASS  stability: no page error other than 1 failed API request(s) while MongoDB was down
+PASS  dev MongoDB is up: rs state: PRIMARY
+PASS  no new dangling docker volumes (1 before, 1 after)
+quality-check: PASS
+```
+
+Two runs before it failed, and what they found: (1) with the action tests in a file of their own, `acdev test` ran the
+two files side by side and both rebuilt the project's acdev dev copy at once (`ENOTEMPTY … rename`, `no app habitica`,
+sessions reloaded mid-test); the e2e helper could also go on before the starting page had shown, and one window closed
+while on the starting page logged `unhandled rejection: null`. Fixed: one e2e file, the helper asks the backend whether
+the starting server still answers, the starting page reads every answer's body and has no top-level await. (2) After
+the merge two tests of the file registered the same user name (one run id per file): suffix changed.
+
+**Journal** (habitica lines, whole session): no `unhandled` / `uncaught` apart from the Stripe iframe line above (before
+patch 0023); `Error` only during the deliberate MongoDB stop; upstream's own `DeprecationWarning`s (`url.parse()`,
+`crypto.pseudoRandomBytes`).

@@ -6,7 +6,8 @@ import { expect, test } from 'acdev/test';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  api, backendLines, getUser, keepEvidence, launchApp, logOut, openSecondWindow, quickAdd, registerUser, type AppSession,
+  api, backendLines, getUser, keepEvidence, launchApp, logOut, openSecondWindow, pastStartingPage, quickAdd, registerUser,
+  type AppSession,
 } from '../e2e/helpers';
 
 const ENABLED = process.env.HABITICA_QUALITY === '1';
@@ -129,6 +130,7 @@ test.if(ENABLED)('data is kept across a full quit; closing the last window shuts
     expect(badLines(session)).toEqual([]);
 
     const again = await session.acde.open('habitica', { timeout: 60_000 });
+    await pastStartingPage(again); // a new backend: the starting page first
     await expect(again.getByRole('heading', { name: todo, level: 3 })).toBeVisible({ timeout: 60_000 });
     note(`reopened after closing the last window: logged in, To Do shown (backend starts: ${backendPids(session).length})`);
     await logOut(again);

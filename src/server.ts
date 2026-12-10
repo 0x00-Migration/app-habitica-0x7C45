@@ -1,17 +1,18 @@
 // Thin backend: finds MongoDB, prepares the data directory and the environment, then runs upstream Habitica's own
 // (Babel-built) server from the shipped upstream/ directory. Without a usable MongoDB it serves a setup page instead.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { handleArt, interceptRequests } from './backend/art-proxy';
 import { habiticaEnv } from './backend/env';
 import { shouldExitOnError } from './backend/fatal';
-import { findMongo, retryMongo, withSelectionTimeout } from './backend/mongo';
+import { candidateUris, findMongo, retryMongo, withSelectionTimeout } from './backend/mongo';
 import { handleOffline } from './backend/offline-page';
 import { dataDir, upstreamRoot } from './backend/paths';
 import { redact, serveSetup } from './backend/setup-page';
 import { closeServer, isClosedClientError, makeShutdown, type ClosableServer } from './backend/shutdown';
+import { serveStarting, startingHtml } from './backend/starting-page';
 import { loadSecrets, loadSettings, type Secrets } from './backend/state';
 
 // Requests in flight get this long to finish on shutdown; the whole shutdown at most SHUTDOWN_LIMIT_MS (the runtime
@@ -133,11 +134,37 @@ function upstreamServer(mod: Record<string, unknown>): ClosableServer | undefine
   return isServer(inner) ? inner : undefined;
 }
 
+// How long the starting page waits for the window's first request before the blocking load of upstream's server
+// begins (the window normally asks within a few hundred milliseconds of the backend's start).
+const FIRST_PAGE_WAIT_MS = 2000;
+
+// The client's action handlers (patch 0022), shipped as source (backend.files) for the starting page to answer
+// actions with while Habitica starts. Without it the starting page only shows.
+function actionHandlersSource(): string | undefined {
+  try {
+    return readFileSync(join(upstreamRoot(), 'website', 'client', 'src', 'libs', 'acdeActions.js'), 'utf8');
+  } catch (error) {
+    console.error('[habitica] the starting page will not answer actions:', (error as Error).message);
+    return undefined;
+  }
+}
+
 async function main() {
   const dir = dataDir();
+  // At once, before anything slow: the window gets the starting page (see starting-page.ts) instead of staying off the
+  // screen until Habitica listens.
+  const starting = serveStarting(undefined, startingHtml(actionHandlersSource()));
+  serving = starting.server;
+  starting.server.once('error', error => onUncaughtException(error));
+  stopCurrent = () => starting.close();
   ensureDirs(dir);
   const secrets = loadSecrets(dir);
-  const mongo = await findMongo(loadSettings(dir));
+  const settings = loadSettings(dir);
+  const mongo = await findMongo(settings, candidateUris(settings, dir));
+  // Let the window have its page first: loading upstream's server blocks this process for several seconds. Then free
+  // the port for whichever server comes next; the starting page reloads into it by itself.
+  await starting.pageServed(FIRST_PAGE_WAIT_MS);
+  await starting.close();
   if (mongo.ok) return startHabitica(dir, secrets, mongo.uri);
   console.error(`[habitica] no usable MongoDB: ${mongo.reason}: ${redact(mongo.detail)}`);
   // Once a retry succeeds the setup page steps aside and Habitica starts here, on the same port: no restart needed.
